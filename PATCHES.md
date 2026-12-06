@@ -1,14 +1,15 @@
 # Changes from upstream
 
 This is the Asciiverse packaging of UnNetHack, the NetHack variant by
-Patric Mueller and contributors. Branch `asciiverse` starts from
-upstream's `master` at `c4db5abfc31d4cea9e392d174c12d7f51c159359`
-(2026-10-07), three build fixes after the commit that set the version
-to 6.0.16 (`7618459ee`, 2026-09-16). Upstream stopped tagging after the
+Patric Mueller and contributors. Branch `asciiverse` is built from
+upstream's `master` at `173f9faa8620844d919f2ebb14a9ab153f39e2b2`
+(2026-12-02), merged on 2026-12-06, fourteen fixes after the commit
+that set the version to 6.0.17 (`ab5f06395`). It started from
+`c4db5abfc` (2026-10-07, 6.0.16). Upstream stopped tagging after the
 6.0.4 pre-releases of 2022 and marks each release by a "Bump version
-number" commit instead; nixpkgs packages 6.0.16 from that commit. The
-full history is here, with github.com/UnNetHack/UnNetHack as the
-`upstream` remote. Everything after `c4db5abfc` is ours.
+number" commit instead. The full history is here, with
+github.com/UnNetHack/UnNetHack as the `upstream` remote; upstream's
+commits come in by merge, and the rest is ours.
 
 Why `master` and not 6.0.4: 6.0.16 carries four and a half years of
 fixes over the last tag (418 commits, among them crash fixes such as
@@ -70,11 +71,9 @@ script.
 
 ## Source
 
-- `configure`, `sys/autoconf/configure.ac`: the tty and curses check
-  used bash's `[[ ... == ... ]]`, which autoconf turns into a single
-  `[`; under a POSIX sh (BusyBox ash, or dash when configure does not
-  re-execute itself in bash) that ran the command `yes == yes` for
-  ever. Now three plain `test`s.
+- `src/shk.c`: `remove_ushop()`, added upstream in `173f9faa8`, is
+  declared `staticfn`, a NetHack 3.7 macro UnNetHack does not have, so
+  it did not compile; plain `static` here.
 - Files (`sys/unix/unixmain.c`, `include/unixconf.h`, `src/files.c`):
   no setgid playground. The playground is `unnethack` under
   `$XDG_DATA_HOME` (else `~/.local/share`), made on the first run with

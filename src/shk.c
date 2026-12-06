@@ -229,7 +229,9 @@ next_shkp(struct monst *shkp, boolean withbill)
 }
 
 /* Remove one shop room number from the hero's shop list. */
-staticfn void
+/* Changed for the Asciiverse, 2026-12-06: static, as UnNetHack has no
+   staticfn (NetHack 3.7's), so upstream's 173f9faa8 did not build. */
+static void
 remove_ushop(char shoproom)
 {
     char *p = strchr(u.ushops, shoproom);
