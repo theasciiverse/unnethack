@@ -78,7 +78,9 @@ struct obj {
     Bitfield(unpaid, 1);      /* on some bill */
     Bitfield(no_charge, 1);   /* if shk shouldn't charge for this */
     Bitfield(known, 1);       /* exact nature known */
-    Bitfield(dknown, 1);      /* color or text known */
+    Bitfield(dknown, 1);      /* color or text known; use observe_object to
+                                 set it so that the discoveries list stays
+                                 correct */
     Bitfield(bknown, 1);      /* blessing or curse known */
     Bitfield(rknown, 1);      /* rustproof or not known */
 
@@ -110,6 +112,7 @@ struct obj {
     Bitfield(bypass, 1);      /* mark this as an object to be skipped by bhito() */
     Bitfield(cknown, 1);      /* contents of container assumed to be known */
     Bitfield(lknown, 1);      /* locked/unlocked status is known */
+    Bitfield(tknown, 1); /* trap status known for chests */
     Bitfield(ghostly, 1); /* it just got placed into a bones file */
     Bitfield(was_thrown, 1);  /* thrown by the hero since last picked up */
     Bitfield(odrained, 1);    /* drained corpse */
@@ -138,6 +141,8 @@ struct obj {
 };
 
 #define newobj() (struct obj *) alloc(sizeof(struct obj))
+
+#define FIRST_OBJECT ARROW
 
 /***
  ** oextra referencing and testing macros
@@ -405,6 +410,7 @@ struct obj {
 #define ERODE_RUST    1
 #define ERODE_ROT     2
 #define ERODE_CORRODE 3
+#define ERODE_CRACK 4 /* crystal armor */
 
 /* erosion flags for erode_obj() */
 #define EF_NONE    0x0

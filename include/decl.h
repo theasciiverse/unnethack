@@ -24,7 +24,8 @@ E char SAVEF[];
 E char SAVEP[];
 #endif
 
-E NEARDATA int bases[MAXOCLASSES];
+extern int bases[MAXOCLASSES + 2];
+extern short oclass_prob_totals[MAXOCLASSES];
 
 E NEARDATA int multi;
 E char multi_txt[BUFSZ];

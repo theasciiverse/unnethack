@@ -508,6 +508,7 @@ extern int stop_donning(struct obj *);
 extern int Armor_off(void);
 extern int Armor_gone(void);
 extern int Helmet_off(void);
+extern boolean hard_helmet(struct obj *);
 extern int Gloves_off(void);
 extern int Boots_on(void);
 extern int Boots_off(void);
@@ -594,7 +595,7 @@ extern int omon_adj(struct monst *, struct obj *, boolean);
 extern int thitmonst(struct monst *, struct obj *);
 extern int hero_breaks(struct obj *, coordxy, coordxy, boolean);
 extern int breaks(struct obj *, coordxy, coordxy);
-extern void breakobj(struct obj *, coordxy, coordxy, boolean, boolean);
+extern int breakobj(struct obj *, coordxy, coordxy, boolean, boolean) NONNULLARG1;
 extern boolean breaktest(struct obj *);
 extern boolean walk_path(coord *, coord *, boolean (*)(genericptr_t, coordxy, coordxy), genericptr_t);
 extern boolean hurtle_jump(void *, coordxy, coordxy);
@@ -767,6 +768,7 @@ extern void fix_petrification(void);
 extern int intrinsic_possible(int, struct permonst *);
 extern void consume_oeaten(struct obj *, int);
 extern boolean maybe_finished_meal(boolean);
+extern void cant_finish_meal(struct obj *);
 extern void set_tin_variety(struct obj *, int);
 extern int tin_variety_txt(char *, int *);
 extern void tin_details(struct obj *, int, char *);
@@ -1859,13 +1861,15 @@ extern void synch_cursor(void);
 /* ### o_init.c ### */
 
 extern void init_objects(void);
+extern void init_oclass_probs(void);
 extern int find_skates(void);
 /* objdescr_is() contains a test for NULL arg1, so can't be NONNULLARG12 */
 extern boolean objdescr_is(struct obj *, const char *) NONNULLARG2;
 extern void oinit(void);
 extern void savenames(NHFILE *) NONNULLARG1;
 extern void restnames(NHFILE *) NONNULLARG1;
-extern void discover_object(int, boolean, boolean);
+extern void observe_object(struct obj *) NONNULLARG1;
+extern void discover_object(int, boolean, boolean, boolean);
 extern void undiscover_object(int);
 extern int dodiscovered(void);
 extern void dragons_init(void);
@@ -1931,6 +1935,10 @@ extern char *makesingular(const char *);
 extern short name_to_otyp(const char *);
 extern struct obj *readobjnam(char *, struct obj *);
 extern int rnd_class(int, int);
+/* discover_object() passes NULL arg2 to Japanese_item_name(),
+ * preventing NONNULLARG2 */
+extern const char *Japanese_item_name(int, const char *) NO_NNARGS;
+extern const char *armor_simple_name(struct obj *) NONNULL NONNULLARG1;
 extern const char *suit_simple_name(struct obj *);
 extern const char *cloak_simple_name(struct obj *);
 extern const char *helm_simple_name(struct obj *);

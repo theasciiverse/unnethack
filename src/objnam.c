@@ -28,6 +28,22 @@ struct Jitem {
 #define BSTRNCMP(base, ptr, string, num) ((ptr)<base || strncmp((ptr), string, num))
 #define BSTRNCMPI(base, ptr, string, num) ((ptr)<base||strncmpi((ptr), string, num))
 #define Strcasecpy(dst, src) (void) strcasecpy(dst, src)
+#define Strncat(dst, src, cnt) (void) strncat(dst, src, cnt)
+
+/* bounded concatenation for object name buffers; the end of the
+   containing obuf[] is derived from the pointer itself */
+#define Concat(base, delta, text) \
+    do { \
+        char *base_end = obuf_end(base); \
+        Strncat(eos(base) - delta, text, \
+                (size_t) (base_end - eos(base)) + delta); \
+    } while (0)
+#define ConcatF(base, delta, fmt, ...) \
+    do { \
+        char *base_end = obuf_end(base); \
+        Snprintf(eos(base) - delta, \
+                 (size_t) (base_end - eos(base)) + delta, fmt, __VA_ARGS__); \
+    } while (0)
 
 /* true for gems/rocks that should have " stone" appended to their names */
 #define GemStone(typ)   (typ == FLINT ||                          \
@@ -40,7 +56,7 @@ struct Jitem {
                            typ != EMERALD &&                        \
                            typ != OPAL)))
 
-static struct Jitem Japanese_items[] = {
+static const struct Jitem Japanese_items[] = {
     { SHORT_SWORD, "wakizashi" },
     { BROADSWORD, "ninja-to" },
     { FLAIL, "nunchaku" },
@@ -55,8 +71,6 @@ static struct Jitem Japanese_items[] = {
     { POT_BOOZE, "sake" },
     {0, "" }
 };
-
-static const char *Japanese_item_name(int i);
 
 static char *
 strprepend(char *s, const char *pref)
@@ -78,6 +92,35 @@ nextobuf(void)
     obufidx = (obufidx + 1) % NUMOBUF;
     obufs[obufidx][0] = '\0';
     return obufs[obufidx];
+}
+
+/* last byte of the obuf[] containing 'p' */
+static char *
+obuf_end(char *p)
+{
+    int i;
+
+    for (i = 0; i < NUMOBUF; i++) {
+        if (p >= obufs[i] && p < obufs[i] + BUFSZ) {
+            return obufs[i] + BUFSZ - 1;
+        }
+    }
+    /* not expected; return a pointer with no room rather than overrun */
+    return eos(p);
+}
+
+/* append "<pfx> called <sfx>" while keeping room for a following
+   description (and its parentheses) */
+static void
+xcalled(char *buf, int siz, const char *pfx, const char *sfx)
+{
+    int bufsiz = siz - 1 - (int) strlen(buf),
+        pfxlen = (int) (strlen(pfx) + sizeof " called " - sizeof "");
+
+    if (pfxlen > bufsiz) {
+        panic("xcalled: not enough room for prefix (%d > %d)", pfxlen, bufsiz);
+    }
+    Sprintf(eos(buf), "%s called %.*s", pfx, bufsiz - pfxlen, sfx);
 }
 
 /* put the most recently allocated buffer back if possible */
@@ -104,9 +147,15 @@ obj_typename(int otyp)
     const char *un = ocl->oc_uname;
     int nn = ocl->oc_name_known;
 
-    if (Role_if(PM_SAMURAI) && Japanese_item_name(otyp)) {
-        actualn = Japanese_item_name(otyp);
+    if (Role_if(PM_SAMURAI)) {
+        actualn = Japanese_item_name(otyp, actualn);
     }
+    /* generic items don't have an actual-name; we shouldn't ever be called
+       for those; pacify static analyzer without resorting to impossible() */
+    if (!actualn) {
+        actualn = (otyp > 0 && otyp < MAXOCLASSES) ? "generic" : "object?";
+    }
+
     switch (ocl->oc_class) {
     case COIN_CLASS:
         Strcpy(buf, "coin");
@@ -133,7 +182,7 @@ obj_typename(int otyp)
             Strcpy(buf, "amulet");
         }
         if (un) {
-            Sprintf(eos(buf), " called %s", un);
+            xcalled(buf, BUFSZ - (dn ? (int) strlen(dn) + 3 : 0), "", un);
         }
         if (dn) {
             Sprintf(eos(buf), " (%s)", dn);
@@ -146,7 +195,7 @@ obj_typename(int otyp)
                 Strcat(buf, " stone");
             }
             if (un) {
-                Sprintf(eos(buf), " called %s", un);
+                xcalled(buf, BUFSZ - (dn ? (int) strlen(dn) + 3 : 0), "", un);
             }
             if (dn) {
                 Sprintf(eos(buf), " (%s)", dn);
@@ -158,7 +207,7 @@ obj_typename(int otyp)
                        " stone" : " gem");
             }
             if (un) {
-                Sprintf(eos(buf), " called %s", un);
+                xcalled(buf, BUFSZ, "", un);
             }
         }
         return buf;
@@ -172,7 +221,7 @@ obj_typename(int otyp)
         }
     }
     if (un) {
-        Sprintf(eos(buf), " called %s", un);
+        xcalled(buf, BUFSZ - (dn ? (int) strlen(dn) + 3 : 0), "", un);
     }
     if (dn) {
         Sprintf(eos(buf), " (%s)", dn);
@@ -452,9 +501,14 @@ xname_flags(
     boolean pluralize = (obj->quan != 1L) && !(cxn_flags & CXN_SINGULAR);
     boolean known, dknown, bknown;
 
-    buf = nextobuf();
-    if (Role_if(PM_SAMURAI) && Japanese_item_name(typ)) {
-        actualn = Japanese_item_name(typ);
+    buf = nextobuf() + PREFIX; /* leave room for "17 -3 " */
+    if (Role_if(PM_SAMURAI)) {
+        actualn = Japanese_item_name(typ, actualn);
+    }
+    /* generic items don't have an actual-name; we shouldn't ever be called
+       for those; pacify static analyzer without resorting to impossible() */
+    if (!actualn) {
+        actualn = (typ > 0 && typ < MAXOCLASSES) ? "generic" : "object?";
     }
 
     /* As of 3.6.2: this used to be part of 'dn's initialization, but it
@@ -474,11 +528,11 @@ xname_flags(
         obj->known = 0;
     }
     if (!Blind && !distantname) {
-        obj->dknown = 1;
+        observe_object(obj);
     }
     /* needed, otherwise BoH shows only up as "bag" when blind */
     if (Is_sokoprize(obj)) {
-        obj->dknown = 1;
+        obj->dknown = 1; /* not observe_object(obj); */
     }
 
     if (Role_if(PM_PRIEST)) {
@@ -518,7 +572,7 @@ xname_flags(
         } else if (nn) {
             Strcpy(buf, actualn);
         } else if (un) {
-            Sprintf(buf, "amulet called %s", un);
+            xcalled(buf, BUFSZ - PREFIX, "amulet", un);
         } else if (Is_sokoprize(obj)) {
             Strcpy(buf, "sokoban amulet");
         } else {
@@ -541,34 +595,33 @@ xname_flags(
         }
 
         if (!dknown) {
-            Strcat(buf, dn);
+            Concat(buf, 0, dn);
         } else if (nn) {
-            Strcat(buf, actualn);
+            Concat(buf, 0, actualn);
         } else if (un) {
-            Strcat(buf, dn);
-            Strcat(buf, " called ");
-            Strcat(buf, un);
+            Concat(buf, 0, dn);
+            xcalled(buf, BUFSZ - PREFIX, "", un);
         } else if (Is_sokoprize(obj)) {
             Strcpy(buf, "sokoban bag");
         } else {
-            Strcat(buf, dn);
+            Concat(buf, 0, dn);
         }
         if (typ == FIGURINE && omndx != NON_PM) {
             char anbuf[10]; /* [4] would be enough: 'a','n',' ','\0' */
 
-            Sprintf(eos(buf), " of %s%s",
+            ConcatF(buf, 0, " of %s%s",
                     just_an(anbuf, mons[omndx].mname),
                     mons[omndx].mname);
         } else if (is_wet_towel(obj)) {
             if (wizard) {
-                Sprintf(eos(buf), " (%d)", obj->spe);
+                ConcatF(buf, 0, " (%d)", obj->spe);
             }
         }
         break;
 
     case ARMOR_CLASS:
         if (Is_dragon_scales(obj->otyp)) {
-            Strcat(buf, "set of ");
+            Concat(buf, 0, "set of ");
         }
         if (is_boots(obj) || is_gloves(obj)) {
             Strcpy(buf, "pair of ");
@@ -583,12 +636,12 @@ xname_flags(
         }
 
         if (nn) {
-            Strcat(buf, actualn);
+            Concat(buf, 0, actualn);
         } else if (un) {
             if (is_boots(obj)) {
-                Strcat(buf, "boots");
+                Concat(buf, 0, "boots");
             } else if (is_gloves(obj)) {
-                Strcat(buf, "gloves");
+                Concat(buf, 0, "gloves");
             } else if (is_cloak(obj)) {
                 Strcpy(buf, "cloak");
             } else if (is_helmet(obj)) {
@@ -598,12 +651,11 @@ xname_flags(
             } else {
                 Strcpy(buf, "armor");
             }
-            Strcat(buf, " called ");
-            Strcat(buf, un);
+            xcalled(buf, BUFSZ - PREFIX, "", un);
         } else if (Is_sokoprize(obj)) {
             Strcpy(buf, "sokoban cloak");
         } else {
-            Strcat(buf, dn);
+            Concat(buf, 0, dn);
         }
         break;
 
@@ -666,31 +718,30 @@ xname_flags(
             Strcpy(buf, "diluted ");
         }
         if (nn || un || !dknown) {
-            Strcat(buf, "potion");
+            Concat(buf, 0, "potion");
             if (!dknown) {
                 break;
             }
             if (nn) {
-                Strcat(buf, " of ");
+                Concat(buf, 0, " of ");
                 if (typ == POT_WATER &&
                      bknown && (obj->blessed || obj->cursed)) {
-                    Strcat(buf, obj->blessed ? "holy " : "unholy ");
+                    Concat(buf, 0, obj->blessed ? "holy " : "unholy ");
                 }
                 /* work around for potion alchemy bug that lets one
                  * alchemize potions in unused range */
                 if (actualn) {
-                    Strcat(buf, actualn);
+                    Concat(buf, 0, actualn);
                 } else {
                     warning("inexistant potion %d", obj->otyp);
-                    Strcat(buf, "inexistant");
+                    Concat(buf, 0, "inexistant");
                 }
             } else {
-                Strcat(buf, " called ");
-                Strcat(buf, un);
+                xcalled(buf, BUFSZ - PREFIX, "", un);
             }
         } else {
-            Strcat(buf, dn);
-            Strcat(buf, " potion");
+            Concat(buf, 0, dn);
+            Concat(buf, 0, " potion");
         }
         break;
 
@@ -700,17 +751,16 @@ xname_flags(
             break;
         }
         if (nn) {
-            Strcat(buf, " of ");
-            Strcat(buf, actualn);
+            Concat(buf, 0, " of ");
+            Concat(buf, 0, actualn);
         } else if (un) {
-            Strcat(buf, " called ");
-            Strcat(buf, un);
+            xcalled(buf, BUFSZ - PREFIX, "", un);
         } else if (ocl->oc_magic) {
-            Strcat(buf, " labeled ");
-            Strcat(buf, dn);
+            Concat(buf, 0, " labeled ");
+            Concat(buf, 0, dn);
         } else {
             Strcpy(buf, dn);
-            Strcat(buf, " scroll");
+            Concat(buf, 0, " scroll");
         }
         break;
 
@@ -720,7 +770,7 @@ xname_flags(
         } else if (nn) {
             Sprintf(buf, "wand of %s", actualn);
         } else if (un) {
-            Sprintf(buf, "wand called %s", un);
+            xcalled(buf, BUFSZ - PREFIX, "wand", un);
         } else {
             Sprintf(buf, "%s wand", dn);
         }
@@ -733,9 +783,9 @@ xname_flags(
             if (typ != SPE_BOOK_OF_THE_DEAD) {
                 Strcpy(buf, "spellbook of ");
             }
-            Strcat(buf, actualn);
+            Concat(buf, 0, actualn);
         } else if (un) {
-            Sprintf(buf, "spellbook called %s", un);
+            xcalled(buf, BUFSZ - PREFIX, "spellbook", un);
         } else {
             Sprintf(buf, "%s spellbook", dn);
         }
@@ -747,7 +797,7 @@ xname_flags(
         } else if (nn) {
             Sprintf(buf, "ring of %s", actualn);
         } else if (un) {
-            Sprintf(buf, "ring called %s", un);
+            xcalled(buf, BUFSZ - PREFIX, "ring", un);
         } else {
             Sprintf(buf, "%s ring", dn);
         }
@@ -761,14 +811,14 @@ xname_flags(
             Strcpy(buf, rock);
         } else if (!nn) {
             if (un) {
-                Sprintf(buf, "%s called %s", rock, un);
+                xcalled(buf, BUFSZ - PREFIX, rock, un);
             } else {
                 Sprintf(buf, "%s %s", dn, rock);
             }
         } else {
             Strcpy(buf, actualn);
             if (GemStone(typ)) {
-                Strcat(buf, " stone");
+                Concat(buf, 0, " stone");
             }
         }
         break;
@@ -777,7 +827,11 @@ xname_flags(
         Sprintf(buf, "glorkum %d %d %d", obj->oclass, typ, obj->spe);
     }
     if (pluralize) {
-        Strcpy(buf, makeplural(buf));
+        char *obufp2 = makeplural(buf);
+
+        buf[0] = '\0';
+        Concat(buf, 0, obufp2);
+        releaseobuf(obufp2);
     }
 
     if (program_state.gameover) {
@@ -787,15 +841,15 @@ xname_flags(
            players who aren't aware that something readable is present */
         switch (obj->otyp) {
         case T_SHIRT:
-            Sprintf(eos(buf), " with text \"%s\"", tshirt_text(obj, tmpbuf));
+            ConcatF(buf, 0, " with text \"%s\"", tshirt_text(obj, tmpbuf));
             break;
 
         case ALCHEMY_SMOCK:
-            Sprintf(eos(buf), " with text \"%s\"", apron_text(obj, tmpbuf));
+            ConcatF(buf, 0, " with text \"%s\"", apron_text(obj, tmpbuf));
             break;
 
         case HAWAIIAN_SHIRT:
-            Sprintf(eos(buf), " with %s motif", an(hawaiian_motif(obj, tmpbuf)));
+            ConcatF(buf, 0, " with %s motif", an(hawaiian_motif(obj, tmpbuf)));
             break;
 
         default:
@@ -804,9 +858,9 @@ xname_flags(
     }
 
     if (has_oname(obj) && dknown) {
-        Strcat(buf, " named ");
+        Concat(buf, 0, " named ");
 nameit:
-        Strcat(buf, ONAME(obj));
+        Concat(buf, 0, ONAME(obj));
     }
 
     if (!strncmpi(buf, "the ", 4)) {
@@ -843,6 +897,8 @@ minimal_xname(struct obj *obj)
     bareobj = zeroobj;
     bareobj.otyp = otyp;
     bareobj.oclass = obj->oclass;
+    /* not observe_object, either the hero observed the object already or this
+       is overriding ID and shouldn't discover the object */
     bareobj.dknown = obj->dknown;
     /* suppress known except for amulets (needed for fakes and real A-of-Y) */
     bareobj.known = (obj->oclass == AMULET_CLASS)
@@ -944,7 +1000,9 @@ add_erosion_words(struct obj *obj, char *prefix, boolean in_final_dump)
         case 2: Strcat(prefix, "very "); break;
         case 3: Strcat(prefix, "thoroughly "); break;
         }
-        Strcat(prefix, is_rustprone(obj) ? "rusty " : "burnt ");
+        Strcat(prefix, is_rustprone(obj) ? "rusty " :
+               is_crackable(obj) ? "cracked " :
+               "burnt ");
     }
     if (obj->oeroded2 && !iscrys) {
         switch (obj->oeroded2) {
@@ -954,13 +1012,18 @@ add_erosion_words(struct obj *obj, char *prefix, boolean in_final_dump)
         Strcat(prefix, is_corrodeable(obj) ? "corroded " :
                "rotted ");
     }
+
+    /* note: it is possible for an item to be both eroded and erodeproof
+       (cursed scroll of destroy armor read while confused erodeproofs an
+       item of armor without repairing existing erosion) */
     if (obj->oerodeproof && (in_final_dump || rknown)) {
         Sprintf(eos(prefix), "%s%s%s ",
                 rknown ? "" : "[",
                 iscrys ? "fixed" :
                 is_rustprone(obj) ? "rustproof" :
                 is_corrodeable(obj) ? "corrodeproof" : /* "stainless"? */
-                is_flammable(obj) ? "fireproof" : "",
+                is_flammable(obj) ? "fireproof" :
+                is_crackable(obj) ? "tempered" : "", /* hardened */
                 rknown ? "" : "]");
     }
 }
@@ -1006,7 +1069,7 @@ doname_base(struct obj *obj, boolean with_price)
         int nochrg = 0;
         long price = get_cost_of_shop_item(obj, &nochrg);
         if (price > 0) {
-            discover_object(obj->otyp, TRUE, FALSE);
+            discover_object(obj->otyp, TRUE, FALSE, FALSE);
         }
     }
 
@@ -1026,7 +1089,7 @@ doname_base(struct obj *obj, boolean with_price)
         ; /* early exit */
     } else if (exist_artifact(obj->otyp, (tmp = (char *)safe_oname(obj)))) {
         if (do_dknown || do_known) {
-            Sprintf(eos(bp), " [%s]", tmp);
+            ConcatF(bp, 0, " [%s]", tmp);
         }
         ; /* if already known as an artifact, don't bother showing the base type */
     } else if (obj->otyp == EGG && obj->corpsenm >= LOW_PM &&
@@ -1035,7 +1098,7 @@ doname_base(struct obj *obj, boolean with_price)
 
     else if (do_ID || do_dknown) {
         char *cp = nextobuf();
-        if (Role_if(PM_SAMURAI) && (tmp = (char*)Japanese_item_name(obj->otyp))) {
+        if (Role_if(PM_SAMURAI) && (tmp = (char*)Japanese_item_name(obj->otyp, (const char *) 0))) {
             Strcpy(cp, tmp);
         } else if (obj->otyp == POT_WATER && (obj->blessed || obj->cursed)) {
             Sprintf(cp, "%sholy water", obj->blessed ? "" : "un");
@@ -1167,19 +1230,19 @@ doname_base(struct obj *obj, boolean with_price)
             if (obj->oclass == POTION_CLASS || obj->oclass == SCROLL_CLASS
                 || (obj->oclass == SPBOOK_CLASS && obj->otyp != SPE_BOOK_OF_THE_DEAD)
                 || obj->oclass == WAND_CLASS || obj->oclass == RING_CLASS)
-                Sprintf(eos(bp), " [of %s]", cp);
+                ConcatF(bp, 0, " [of %s]", cp);
             else
-                Sprintf(eos(bp), " [%s]", cp);
+                ConcatF(bp, 0, " [%s]", cp);
         }
     } else if (obj->otyp == TIN && do_known) {
         if (obj->spe > 0) {
-            Strcat(bp, " [of spinach]");
+            Concat(bp, 0, " [of spinach]");
         } else if (obj->corpsenm == NON_PM) {
-            Strcat(bp, " [empty]");
+            Concat(bp, 0, " [empty]");
         } else if (vegetarian(&mons[obj->corpsenm])) {
-            Sprintf(eos(bp), " [of %s]", mons[obj->corpsenm].mname);
+            ConcatF(bp, 0, " [of %s]", mons[obj->corpsenm].mname);
         } else {
-            Sprintf(eos(bp), " [of %s meat]", mons[obj->corpsenm].mname);
+            ConcatF(bp, 0, " [of %s meat]", mons[obj->corpsenm].mname);
         }
     } else if (obj->otyp == POT_WATER &&
              (obj->blessed || obj->cursed) && do_bknown) {
@@ -1277,6 +1340,15 @@ doname_base(struct obj *obj, boolean with_price)
             Strcat(prefix, do_bknown ? "[uncursed] " : "uncursed ");
     }
 
+    /* "a large trapped box" would perhaps be more correct; [no!]
+       what about ``(obj->tknown && !obj->otrapped)''? shouldn't that
+       yield "a non-trapped large box"? (not "an untrapped large box");
+       TODO: this should be ``(Is_box(obj) || obj->otyp == TIN) && ...''
+       but at present there's no way to set obj->tknown for tins */
+    if (Is_box(obj) && obj->otrapped && obj->tknown && obj->dknown) {
+        Strcat(prefix,"trapped ");
+    }
+
     if ((lknown || do_lknown) && Is_box(obj)) {
         if (obj->obroken) {
             /* 3.6.0 used "unlockable" here but that could be misunderstood
@@ -1301,22 +1373,22 @@ doname_base(struct obj *obj, boolean with_price)
         long itemcount = count_contents(obj, FALSE, FALSE, TRUE, FALSE);
 
         if (do_cknown) {
-            Sprintf(eos(bp), " [containing %ld item%s]", itemcount, plur(itemcount));
+            ConcatF(bp, 0, " [containing %ld item%s]", itemcount, plur(itemcount));
         } else {
-            Sprintf(eos(bp), " (containing %ld item%s)", itemcount, plur(itemcount));
+            ConcatF(bp, 0, " (containing %ld item%s)", itemcount, plur(itemcount));
         }
     }
 
     switch (is_weptool(obj) ? WEAPON_CLASS : obj->oclass) {
     case AMULET_CLASS:
         if (obj->owornmask & W_AMUL) {
-            Strcat(bp, " (being worn)");
+            Concat(bp, 0, " (being worn)");
         }
         break;
 
     case ARMOR_CLASS:
         if (obj->owornmask & W_ARMOR) {
-            Strcat(bp, (obj == uskin) ? " (embedded in your skin)" :
+            Concat(bp, 0, (obj == uskin) ? " (embedded in your skin)" :
                        /* in case of perm_invent update while Wear/Takeoff
                           is in progress; check doffing() before donning()
                           because donning() returns True for both cases */
@@ -1329,7 +1401,9 @@ doname_base(struct obj *obj, boolean with_price)
             if (obj == uarmg && Glib) {
                 /* just appended "(something)",
                  * change to "(something; slippery)" */
-                Strcpy(rindex(bp, ')'), "; slippery)");
+                if (eos(bp) > bp && *(eos(bp) - 1) == ')') {
+                    Concat(bp, 1, "; slippery)");
+                }
             }
         }
         /* fall through */
@@ -1347,7 +1421,7 @@ doname_base(struct obj *obj, boolean with_price)
 
     case TOOL_CLASS:
         if (obj->owornmask & (W_TOOL | W_SADDLE)) { /* blindfold */
-            Strcat(bp, " (being worn)");
+            Concat(bp, 0, " (being worn)");
             break;
         }
         if (obj->otyp == LEASH && obj->leashmon != 0) {
@@ -1357,7 +1431,7 @@ doname_base(struct obj *obj, boolean with_price)
                 impossible("leashed monster not on this level");
                 obj->leashmon = 0;
             } else {
-                Sprintf(eos(bp), " (attached to %s)",
+                ConcatF(bp, 0, " (attached to %s)",
                         noit_mon_nam(mlsh));
             }
             break;
@@ -1368,7 +1442,7 @@ doname_base(struct obj *obj, boolean with_price)
             } else {
                 Sprintf(tmpbuf, "%d", obj->spe);
             }
-            Sprintf(eos(bp), " (%s candle%s%s)",
+            ConcatF(bp, 0, " (%s candle%s%s)",
                     tmpbuf, plur(obj->spe),
                     !obj->lamplit ? " attached" : ", lit");
             break;
@@ -1378,7 +1452,7 @@ doname_base(struct obj *obj, boolean with_price)
                 obj->age < 20L * (long)objects[obj->otyp].oc_cost)
                 Strcat(prefix, "partly used ");
             if (obj->lamplit) {
-                Strcat(bp, " (lit)");
+                Concat(bp, 0, " (lit)");
             }
             break;
         }
@@ -1398,14 +1472,14 @@ doname_base(struct obj *obj, boolean with_price)
         add_erosion_words(obj, prefix, dump_ID_flag);
 charges:
         if (known || do_known) {
-            Sprintf(eos(bp), " %s%d:%d%s", do_known ? "[(" : "(",
+            ConcatF(bp, 0, " %s%d:%d%s", do_known ? "[(" : "(",
                     (int)obj->recharged, obj->spe, do_known ? ")]" : ")");
         }
         break;
 
     case POTION_CLASS:
         if (obj->otyp == POT_OIL && obj->lamplit) {
-            Strcat(bp, " (lit)");
+            Concat(bp, 0, " (lit)");
         }
         break;
 
@@ -1413,14 +1487,14 @@ charges:
         add_erosion_words(obj, prefix, dump_ID_flag);
 ring:
         if (obj->owornmask & W_RINGR) {
-            Strcat(bp, " (on right ");
+            Concat(bp, 0, " (on right ");
         }
         if (obj->owornmask & W_RINGL) {
-            Strcat(bp, " (on left ");
+            Concat(bp, 0, " (on left ");
         }
         if (obj->owornmask & W_RING) {
-            Strcat(bp, body_part(HAND));
-            Strcat(bp, ")");
+            Concat(bp, 0, body_part(HAND));
+            Concat(bp, 0, ")");
         }
         if ((known || do_known) && objects[obj->otyp].oc_charged) {
             Sprintf(eos(prefix), "%s%s%s ",
@@ -1473,7 +1547,7 @@ ring:
                 Strcat(prefix, mons[omndx].mname);
                 Strcat(prefix, " ");
                 if (obj->spe) {
-                    Strcat(bp, " (laid by you)");
+                    Concat(bp, 0, " (laid by you)");
                 }
             }
         }
@@ -1486,14 +1560,14 @@ ring:
     case CHAIN_CLASS:
         add_erosion_words(obj, prefix, dump_ID_flag);
         if (obj->owornmask & W_BALL) {
-            Strcat(bp, " (chained to you)");
+            Concat(bp, 0, " (chained to you)");
         }
         break;
     }
 
     if ((obj->owornmask & W_WEP) && !mrg_to_wielded) {
         if (obj->quan != 1L) {
-            Strcat(bp, " (wielded)");
+            Concat(bp, 0, " (wielded)");
         } else {
             const char *hand_s = body_part(HAND);
 
@@ -1502,13 +1576,13 @@ ring:
             }
             /* note: Sting's glow message, if added, will insert text
                in front of "(weapon in hand)"'s closing paren */
-            Sprintf(eos(bp), " (%sweapon in %s)",
+            ConcatF(bp, 0, " (%sweapon in %s)",
                     (obj->otyp == AKLYS) ? "tethered " : "", hand_s);
 
             if (warn_obj_cnt && obj == uwep && (EWarn_of_mon & W_WEP)) {
-                if (!Blind) {
+                if (!Blind && eos(bp) > bp && *(eos(bp) - 1) == ')') {
                     /* we know bp[] ends with ')'; overwrite that */
-                    Sprintf(eos(bp)-1, ", %s %s)",
+                    ConcatF(bp, 1, ", %s %s)",
                             glow_verb(warn_obj_cnt, TRUE),
                             glow_color(obj->oartifact));
                 }
@@ -1517,10 +1591,10 @@ ring:
     }
     if (obj->owornmask & W_SWAPWEP) {
         if (u.twoweap) {
-            Sprintf(eos(bp), " (wielded in other %s)",
+            ConcatF(bp, 0, " (wielded in other %s)",
                     body_part(HAND));
         } else {
-            Strcat(bp, " (alternate weapon; not wielded)");
+            Concat(bp, 0, " (alternate weapon; not wielded)");
         }
     }
     if (obj->owornmask & W_QUIVER) {
@@ -1529,16 +1603,16 @@ ring:
             if (is_ammo(obj)) {
                 if (objects[obj->otyp].oc_skill == -P_BOW) {
                     /* Ammo for a bow */
-                    Strcat(bp, " (in quiver)");
+                    Concat(bp, 0, " (in quiver)");
                     break;
                 } else {
                     /* Ammo not for a bow */
-                    Strcat(bp, " (in quiver pouch)");
+                    Concat(bp, 0, " (in quiver pouch)");
                     break;
                 }
             } else {
                 /* Weapons not considered ammo */
-                Strcat(bp, " (quivered)");
+                Concat(bp, 0, " (quivered)");
                 break;
             }
         /* Small things and ammo not for a bow */
@@ -1547,10 +1621,10 @@ ring:
         case WAND_CLASS:
         case COIN_CLASS:
         case GEM_CLASS:
-            Strcat(bp, " (in quiver pouch)");
+            Concat(bp, 0, " (in quiver pouch)");
             break;
         default: /* odd things */
-            Strcat(bp, " (quivered)");
+            Concat(bp, 0, " (quivered)");
         }
     }
 
@@ -1563,7 +1637,7 @@ ring:
     } else if (obj->unpaid) {
         long quotedprice = unpaid_cost(obj, COST_CONTENTS);
 
-        Sprintf(eos(bp), " (unpaid, %ld %s)",
+        ConcatF(bp, 0, " (unpaid, %ld %s)",
                 quotedprice, currency(quotedprice));
     } else if (with_price) {
         /* price needs to be recalculated in case identification
@@ -1571,7 +1645,7 @@ ring:
         int nochrg = 0;
         long price = get_cost_of_shop_item(obj, &nochrg);
         if (price > 0) {
-            Sprintf(eos(bp), " (%ld %s)", price, currency(price));
+            ConcatF(bp, 0, " (%ld %s)", price, currency(price));
         }
     }
     if (!strncmp(prefix, "a ", 2) &&
@@ -1689,12 +1763,11 @@ not_fully_identified(struct obj *otmp)
     if (otmp->rknown || (otmp->oclass != ARMOR_CLASS &&
                          otmp->oclass != WEAPON_CLASS &&
                          !is_weptool(otmp) && /* (redunant) */
-                         otmp->oclass != BALL_CLASS)) /* (useless) */
+                         otmp->oclass != BALL_CLASS)) { /* (useless) */
         return FALSE;
-    else    /* lack of `rknown' only matters for vulnerable objects */
-        return (boolean)(is_rustprone(otmp) ||
-                         is_corrodeable(otmp) ||
-                         is_flammable(otmp));
+    } else { /* lack of `rknown' only matters for vulnerable objects */
+        return (boolean) is_damageable(otmp);
+    }
 }
 
 /** format a corpse name (xname() omits monster type; doname() calls us);
@@ -1855,7 +1928,8 @@ killer_xname(struct obj *obj)
         save_oname = ONAME(obj);
     }
     /* killer name should be more specific than general xname; however, exact
-       info like blessed/cursed and rustproof makes things be too verbose */
+       info like blessed/cursed and rustproof makes things be too verbose; set
+       dknown (not observe_object) because dead characters don't observe */
     obj->known = obj->dknown = 1;
     obj->bknown = obj->rknown = obj->greased = 0;
     /* if character is a priest[ess], bknown will get toggled back on */
@@ -2130,7 +2204,7 @@ the(const char *str)
     } else {
         buf[0] = '\0';
     }
-    Strcat(buf, str);
+    Concat(buf, 0, str);
 
     return buf;
 }
@@ -2157,8 +2231,8 @@ aobjnam(struct obj *otmp, const char *verb)
     }
 
     if (verb) {
-        Strcat(bp, " ");
-        Strcat(bp, otense(otmp, verb));
+        Concat(bp, 0, " ");
+        Concat(bp, 0, otense(otmp, verb));
     }
     return bp;
 }
@@ -2203,8 +2277,8 @@ Tobjnam(struct obj *otmp, const char *verb)
     char *bp = The(xname(otmp));
 
     if (verb) {
-        Strcat(bp, " ");
-        Strcat(bp, otense(otmp, verb));
+        Concat(bp, 0, " ");
+        Concat(bp, 0, otense(otmp, verb));
     }
     return bp;
 }
@@ -3283,7 +3357,7 @@ rnd_otyp_by_namedesc(
         return STRANGE_OBJECT;
     }
 
-    memset(validobjs, 0, sizeof validobjs);
+    (void) memset((genericptr_t) validobjs, 0, sizeof validobjs);
 
     /* FIXME:
      * When this spans classes (the !oclass case), the item
@@ -3542,8 +3616,8 @@ readobjnam(char *bp, struct obj *no_wish)
                 bp++;
             }
             l = 0;
-        } else if (!strncmpi(bp, "blessed ", l=8) ||
-                   !strncmpi(bp, "holy ", l=5)) {
+        } else if (!strncmpi(bp, "blessed ", l = 8) ||
+                   !strncmpi(bp, "holy ", l = 5)) {
             blessed = 1;
         } else if (!strncmpi(bp, "moist ", l = 6) ||
                    !strncmpi(bp, "wet ", l = 4)) {
@@ -3561,12 +3635,14 @@ readobjnam(char *bp, struct obj *no_wish)
         } else if (!strncmpi(bp, "invisible ", l=10)) {
             isinvisible = 1;
 #endif
-        } else if (!strncmpi(bp, "rustproof ", l=10) ||
-                   !strncmpi(bp, "erodeproof ", l=11) ||
-                   !strncmpi(bp, "corrodeproof ", l=13) ||
-                   !strncmpi(bp, "fixed ", l=6) ||
-                   !strncmpi(bp, "fireproof ", l=10) ||
-                   !strncmpi(bp, "rotproof ", l=9)) {
+        } else if (!strncmpi(bp, "rustproof ", l = 10) ||
+                   !strncmpi(bp, "erodeproof ", l = 11) ||
+                   !strncmpi(bp, "corrodeproof ", l = 13) ||
+                   !strncmpi(bp, "fixed ", l = 6) ||
+                   !strncmpi(bp, "fireproof ", l = 10) ||
+                   !strncmpi(bp, "rotproof ", l = 9) ||
+                   !strncmpi(bp, "tempered ", l = 9) ||
+                   !strncmpi(bp, "crackproof ", l = 11)) {
             erodeproof = 1;
         } else if (!strncmpi(bp, "lit ", l=4) ||
                    !strncmpi(bp, "burning ", l=8)) {
@@ -3612,10 +3688,11 @@ readobjnam(char *bp, struct obj *no_wish)
             very = 1;
         } else if (!strncmpi(bp, "thoroughly ", l=11)) {
             very = 2;
-        } else if (!strncmpi(bp, "rusty ", l=6) ||
-                   !strncmpi(bp, "rusted ", l=7) ||
-                   !strncmpi(bp, "burnt ", l=6) ||
-                   !strncmpi(bp, "burned ", l=7)) {
+        } else if (!strncmpi(bp, "rusty ", l = 6) ||
+                   !strncmpi(bp, "rusted ", l = 7) ||
+                   !strncmpi(bp, "burnt ", l = 6) ||
+                   !strncmpi(bp, "burned ", l = 7) ||
+                   !strncmpi(bp, "cracked ", l = 8)) {
             eroded = 1 + very;
             very = 0;
         } else if (!strncmpi(bp, "corroded ", l=9) ||
@@ -4111,10 +4188,10 @@ srch:
     typ = 0;
 
     if (actualn) {
-        struct Jitem *j = Japanese_items;
+        const struct Jitem *j = Japanese_items;
 
         while (j->item) {
-            if (actualn && !strcmpi(actualn, j->name)) {
+            if (!strcmpi(actualn, j->name)) {
                 typ = j->item;
                 goto typfnd;
             }
@@ -4673,7 +4750,10 @@ typfnd:
 
     /* set eroded and erodeproof */
     if (erosion_matters(otmp)) {
-        if (eroded && (is_flammable(otmp) || is_rustprone(otmp))) {
+        /* wished-for item shouldn't be eroded unless specified */
+        otmp->oeroded = otmp->oeroded2 = 0;
+        if (eroded && (is_flammable(otmp) || is_rustprone(otmp) ||
+                        is_crackable(otmp))) {
             otmp->oeroded = eroded;
         }
         if (eroded2 && (is_corrodeable(otmp) || is_rottable(otmp))) {
@@ -4841,10 +4921,10 @@ rnd_class(int first, int last)
     return 0;
 }
 
-static const char *
-Japanese_item_name(int i)
+const char *
+Japanese_item_name(int i, const char *ordinaryname)
 {
-    struct Jitem *j = Japanese_items;
+    const struct Jitem *j = Japanese_items;
 
     while (j->item) {
         if (i == j->item) {
@@ -4852,7 +4932,44 @@ Japanese_item_name(int i)
         }
         j++;
     }
-    return (const char *)0;
+
+    return ordinaryname;
+}
+
+const char *
+armor_simple_name(struct obj *armor)
+{
+    const char *result = 0;
+    unsigned armcat = objects[armor->otyp].oc_armcat;
+
+    switch (armcat) {
+    case ARM_SUIT:
+        result = suit_simple_name(armor);
+        break;
+    case ARM_CLOAK:
+        result = cloak_simple_name(armor);
+        break;
+    case ARM_HELM:
+        result = helm_simple_name(armor);
+        break;
+    case ARM_GLOVES:
+        result = gloves_simple_name(armor);
+        break;
+    case ARM_BOOTS:
+        result = boots_simple_name(armor);
+        break;
+    case ARM_SHIELD:
+        result = shield_simple_name(armor);
+        break;
+    case ARM_SHIRT:
+        result = shirt_simple_name(armor);
+        break;
+    default:
+        result = simpleonames(armor);
+        impossible("unknown armor category (%s => %u)", result, armcat);
+        break;
+    }
+    return result;
 }
 
 const char *
@@ -4912,7 +5029,7 @@ helm_simple_name(struct obj *helmet)
      *      fedora, cornuthaum, dunce cap       -> hat
      *      all other types of helmets          -> helm
      */
-    return (helmet && !is_metallic(helmet)) ? "hat" : "helm";
+    return !hard_helmet(helmet) ? "hat" : "helm";
 }
 
 /* gloves vs gauntlets; depends upon discovery state */

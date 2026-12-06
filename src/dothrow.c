@@ -1011,6 +1011,41 @@ check_shop_obj(struct obj *obj, coordxy x, coordxy y, boolean broken)
     }
 }
 
+/* Will 'obj' cause damage if it falls on hero's head when thrown upward?
+   Not used to handle things which break when they hit. */
+static boolean
+harmless_missile(struct obj *obj)
+{
+    int otyp = obj->otyp;
+
+    /* this list is fairly arbitrary */
+    switch (otyp) {
+    case SLING:
+    case EUCALYPTUS_LEAF:
+    case KELP_FROND:
+    case SPRIG_OF_WOLFSBANE:
+    case FORTUNE_COOKIE:
+    case PANCAKE:
+        return TRUE;
+    case RUBBER_HOSE:
+    case BAG_OF_TRICKS:
+        return (obj->spe < 1);
+    case SACK:
+    case OILSKIN_SACK:
+    case BAG_OF_HOLDING:
+        return !Has_contents(obj);
+    default:
+        if (obj->oclass == SCROLL_CLASS) { /* scrolls but not all paper objs */
+            return TRUE;
+        }
+        if (objects[otyp].oc_material == CLOTH) {
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
 /*
  * Hero tosses an object upwards with appropriate consequences.
  *
@@ -1030,7 +1065,13 @@ toss_up(struct obj *obj, boolean hitsroof)
         if (breaktest(obj)) {
             pline("%s hits the %s.", Doname2(obj), ceiling(u.ux, u.uy));
             breakmsg(obj, !Blind);
-            breakobj(obj, u.ux, u.uy, TRUE, TRUE);
+            /* crackable armor will return True for breaktest() but will
+               usually return False for breakobj() */
+            if (!breakobj(obj, u.ux, u.uy, TRUE, TRUE)) {
+                hitfloor(obj, FALSE);
+                thrownobj = 0;
+                return TRUE;
+            }
             return FALSE;
         }
         action = "hits";
@@ -1054,8 +1095,9 @@ toss_up(struct obj *obj, boolean hitsroof)
                    can_blnd(&youmonst, &youmonst, AT_WEAP, obj) ? rnd(25) : 0;
 
         breakmsg(obj, !Blind);
-        breakobj(obj, u.ux, u.uy, TRUE, TRUE);
-        obj = 0; /* it's now gone */
+        if (breakobj(obj, u.ux, u.uy, TRUE, TRUE)) {
+            obj = 0; /* it's now gone */
+        }
         switch (otyp) {
         case EGG:
             if (petrifier && !uarmh && !Stone_resistance &&
@@ -1085,9 +1127,19 @@ toss_up(struct obj *obj, boolean hitsroof)
         default:
             break;
         }
-        return FALSE;
+        if (!obj) {
+            return FALSE;
+        }
+        /* 'obj' still exists, so drop it and return True */
+        hitfloor(obj, FALSE);
+        thrownobj = 0;
+    } else if (harmless_missile(obj)) {
+        pline("It doesn't hurt.");
+        hitfloor(obj, FALSE);
+        thrownobj = 0;
     } else { /* neither potion nor other breaking object */
-        boolean less_damage = uarmh && is_metallic(uarmh), artimsg = FALSE;
+        boolean less_damage = uarmh && hard_helmet(uarmh);
+        boolean artimsg = FALSE;
         int dmg = dmgval(obj, &youmonst);
 
         if (obj->oartifact) {
@@ -1123,7 +1175,7 @@ toss_up(struct obj *obj, boolean hitsroof)
                 if (!artimsg) {
                     pline("Fortunately, you are wearing a hard helmet.");
                 }
-                /* helmet definitely protects you when it blocks petrification */
+            /* helmet definitely protects you when it blocks petrification */
             } else if (!petrifier) {
                 if (flags.verbose) {
                     Your("%s does not protect you.", helm_simple_name(uarmh));
@@ -1133,7 +1185,7 @@ toss_up(struct obj *obj, boolean hitsroof)
                    !(poly_when_stoned(youmonst.data) && polymon(PM_STONE_GOLEM))) {
 petrify:
             killer.format = KILLED_BY;
-            Strcpy(killer.name, "elementary physics"); /* "what goes up..." */
+            Strcpy(killer.name, "elementary physics"); /* what goes up... */
             You("turn to stone.");
             if (obj) {
                 dropy(obj); /* bypass most of hitfloor() */
@@ -1550,9 +1602,10 @@ throwit(
             delay_output();
             tmp_at(DISP_END, 0);
             breakmsg(obj, cansee(bhitpos.x, bhitpos.y));
-            breakobj(obj, bhitpos.x, bhitpos.y, TRUE, TRUE);
-            clear_thrownobj = TRUE;
-            goto throwit_return;
+            if (breakobj(obj, bhitpos.x, bhitpos.y, TRUE, TRUE)) {
+                clear_thrownobj = TRUE;
+                goto throwit_return;
+            }
         }
         if (flooreffects(obj, bhitpos.x, bhitpos.y, "fall")) {
             clear_thrownobj = TRUE;
@@ -2171,9 +2224,10 @@ nopick:
  * Return 0 if the object didn't break, 1 if the object broke.
  */
 int
-hero_breaks(struct obj *obj,
-            coordxy x, coordxy y, /**< object location (ox, oy may not be right) */
-            boolean from_invent) /**< thrown or dropped by player; maybe on shop bill */
+hero_breaks(
+    struct obj *obj,
+    coordxy x, coordxy y, /**< object location (ox, oy may not be right) */
+    boolean from_invent) /**< thrown or dropped by player; maybe on shop bill */
 {
     boolean in_view = Blind ? FALSE : (from_invent || cansee(x, y));
 
@@ -2181,8 +2235,8 @@ hero_breaks(struct obj *obj,
         return 0;
     }
     breakmsg(obj, in_view);
-    breakobj(obj, x, y, TRUE, from_invent);
-    return 1;
+
+    return breakobj(obj, x, y, TRUE, from_invent);
 }
 
 /*
@@ -2191,9 +2245,9 @@ hero_breaks(struct obj *obj,
  * Return 0 if the object doesn't break, 1 if the object broke.
  */
 int
-breaks(struct obj *obj, coordxy x, coordxy y)
-
-            /* object location (ox, oy may not be right) */
+breaks(
+    struct obj *obj,
+    coordxy x, coordxy y) /* object location (ox, oy may not be right) */
 {
     boolean in_view = Blind ? FALSE : cansee(x, y);
 
@@ -2201,20 +2255,23 @@ breaks(struct obj *obj, coordxy x, coordxy y)
         return 0;
     }
     breakmsg(obj, in_view);
-    breakobj(obj, x, y, FALSE, FALSE);
-    return 1;
+
+    return breakobj(obj, x, y, FALSE, FALSE);
 }
 
 /*
- * Unconditionally break an object. Assumes all resistance checks
+ * Break an object.  Breakable armor goes through erosion steps; other
+ * items break unconditionally.  Assumes all resistance checks
  * and break messages have been delivered prior to getting here.
+ * (No longer true; breakmsg() is silent for crackable armor and we
+ * call erode_obj() for it and that delivers a damaged-the-item message.)
  */
-void
-breakobj(struct obj *obj, coordxy x, coordxy y, boolean hero_caused, boolean from_invent)
-
-                     /* object location (ox, oy may not be right) */
-                     /* is this the hero's fault? */
-
+int
+breakobj(
+    struct obj *obj,
+    coordxy x, coordxy y,   /* object location (ox, oy may not be right) */
+    boolean hero_caused,    /* is this the hero's fault? */
+    boolean from_invent)
 {
     boolean fracture = FALSE;
     flags.last_broken_otyp = obj->otyp;
@@ -2224,6 +2281,11 @@ breakobj(struct obj *obj, coordxy x, coordxy y, boolean hero_caused, boolean fro
         am = levl[x][y].altarmask & AM_MASK;
     } else {
         am = AM_NONE;
+    }
+
+    if (is_crackable(obj)) { /* if erodeproof, erode_obj() will say so */
+        return (erode_obj(obj, armor_simple_name(obj), ERODE_CRACK,
+                          EF_DESTROY | EF_VERBOSE) == ER_DESTROYED);
     }
 
     switch (obj->oclass == POTION_CLASS ? POT_WATER : obj->otyp) {
@@ -2332,6 +2394,7 @@ breakobj(struct obj *obj, coordxy x, coordxy y, boolean hero_caused, boolean fro
     if (!fracture) {
         delobj(obj);
     }
+    return 1;
 }
 
 /*
@@ -2341,12 +2404,22 @@ breakobj(struct obj *obj, coordxy x, coordxy y, boolean hero_caused, boolean fro
 boolean
 breaktest(struct obj *obj)
 {
-    if (obj_resists(obj, 1, 99)) {
-        return 0;
+    int nonbreakchance = 1; /* chance for non-artifacts to resist */
+
+    /* this may need to be changed if actual glass armor gets added someday;
+       for now, it affects crystal plate mail and helm of brilliance;
+       either of them will have to be cracked 4 times before breaking */
+    if (obj->oclass == ARMOR_CLASS && objects[obj->otyp].oc_material == GLASS) {
+        nonbreakchance = 90;
+    }
+
+    if (obj_resists(obj, nonbreakchance, 99)) {
+        return FALSE;
     }
     if (objects[obj->otyp].oc_material == GLASS && !obj->oartifact &&
-        obj->oclass != GEM_CLASS)
-        return 1;
+        obj->oclass != GEM_CLASS) {
+        return TRUE;
+    }
     switch (obj->oclass == POTION_CLASS ? POT_WATER : obj->otyp) {
     case EXPENSIVE_CAMERA:
     case POT_WATER:         /* really, all potions */
@@ -2356,9 +2429,9 @@ breaktest(struct obj *obj)
     case ACID_VENOM:
     case BLINDING_VENOM:
     case FREEZING_ICE:
-        return 1;
+        return TRUE;
     default:
-        return 0;
+        return FALSE;
     }
 }
 
@@ -2367,14 +2440,19 @@ breakmsg(struct obj *obj, boolean in_view)
 {
     const char *to_pieces;
 
+    if (is_crackable(obj)) { /* breakobj() will call erode_obj() for message */
+        return;
+    }
+
     to_pieces = "";
     switch (obj->oclass == POTION_CLASS ? POT_WATER : obj->otyp) {
-    default:     /* glass or crystal wand */
+    default: /* glass or crystal wand */
         if (obj->oclass != WAND_CLASS &&
             obj->oclass != RING_CLASS)
-            warning("breaking odd object?");
+            warning("breaking odd object (%d)?", obj->otyp);
         /* fall through */
     case CRYSTAL_PLATE_MAIL:
+    case HELM_OF_BRILLIANCE:
     case LENSES:
     case MIRROR:
     case CRYSTAL_BALL:

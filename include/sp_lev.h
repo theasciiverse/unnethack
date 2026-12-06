@@ -238,7 +238,8 @@ enum corefuncs {
 #define SP_O_V_GREASED      12
 #define SP_O_V_BROKEN       13
 #define SP_O_V_COORD        14
-#define SP_O_V_END              15 /* end of variable parameters */
+#define SP_O_V_TKNOWN       15
+#define SP_O_V_END              16 /* end of variable parameters */
 
 
 /* When creating objects, we need to know whether
@@ -433,7 +434,7 @@ typedef struct {
     int quan;
     short buried;
     short lit;
-    short eroded, locked, trapped, recharged, invis, greased, broken;
+    short eroded, locked, trapped, tknown, recharged, invis, greased, broken;
 } object;
 
 typedef struct {

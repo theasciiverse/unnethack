@@ -218,7 +218,7 @@ mksobj_migr_to_species(int otyp, unsigned int mflags2, boolean init, boolean art
 struct obj *
 mkobj(char oclass, boolean artif)
 {
-    int tprob, i, prob = rnd(1000);
+    int tprob, i, prob;
 
     if (oclass == RANDOM_CLASS) {
         const struct icp *iprobs =
@@ -237,13 +237,15 @@ mkobj(char oclass, boolean artif)
         oclass = iprobs->iclass;
     }
 
+    prob = rnd(oclass_prob_totals[(int)oclass]);
     i = bases[(int)oclass];
     while ((prob -= objects[i].oc_prob) > 0) {
         i++;
     }
 
     if (objects[i].oc_class != oclass || !OBJ_NAME(objects[i])) {
-        panic("probtype error, oclass=%d i=%d", (int) oclass, i);
+        impossible("probtype error, oclass=%d i=%d", (int) oclass, i);
+        i = bases[(int)oclass];
     }
 
     return mksobj(i, TRUE, artif);
@@ -721,7 +723,7 @@ bill_dummy_object(struct obj *otmp)
 static const char *const alteration_verbs[] = {
     "cancel", "drain", "uncharge", "unbless", "uncurse", "disenchant",
     "degrade", "dilute", "erase", "burn", "neutralize", "destroy", "splatter",
-    "bite", "open", "break the lock on", "rust", "rot", "tarnish",
+    "bite", "open", "break the lock on", "rust", "rot", "tarnish", "crack",
     "dissolve", "transform"
 };
 
@@ -840,6 +842,7 @@ mksobj(int otyp, boolean init, boolean artif)
     }
     otmp->lknown = 0;
     otmp->cknown = 0;
+    otmp->tknown = 0;
     otmp->corpsenm = NON_PM;
     if (is_rustprone(otmp) || is_corrodeable(otmp) || is_flammable(otmp)) {
         otmp->rknown = 1;
@@ -980,6 +983,7 @@ mksobj(int otyp, boolean init, boolean artif)
                     otmp->olocked = !!(rn2(5));      /* clumsy tweak */
                 }
                 otmp->otrapped = !(rn2(10));
+                otmp->tknown = otmp->otrapped && !rn2(100); /* obvious trap */
                 /* fall through */
             case ICE_BOX:
             case SACK:

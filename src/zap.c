@@ -129,14 +129,14 @@ learn_wand(struct obj *obj)
         /* if type already discovered, treat this item has having been seen
            even if hero is currently blinded (skips redundant makeknown) */
         if (objects[obj->otyp].oc_name_known) {
-            obj->dknown = 1; /* will usually be set already */
+            observe_object(obj); /* will usually be dknown already */
 
         /* otherwise discover it if item itself has been or can be seen */
         } else {
             /* in case it was picked up while blind and then zapped without
                examining inventory after regaining sight (bypassing xname) */
             if (!Blind) {
-                obj->dknown = 1;
+                observe_object(obj);
             }
             /* make the discovery iff we know what we're manipulating */
             if (obj->dknown) {
@@ -603,7 +603,7 @@ probe_monster(struct monst *mtmp)
 
     if (mtmp->minvent) {
         for (otmp = mtmp->minvent; otmp; otmp = otmp->nobj) {
-            otmp->dknown = 1; /* treat as "seen" */
+            observe_object(otmp); /* treat as "seen" */
             if (Is_container(otmp) || otmp->otyp == STATUE) {
                 otmp->lknown = 1;
                 if (!SchroedingersBox(otmp)) {
@@ -864,6 +864,10 @@ revive(struct obj *corpse, boolean by_hero)
         impossible("Attempting to revive %s?", xname(corpse));
         return (struct monst *) 0;
     }
+    /* if this corpse is being eaten, stop doing that; this should be done
+       after makemon() succeeds and skipped if it fails, but waiting until
+       we know the result for that would be too late */
+    cant_finish_meal(corpse);
 
     x = y = 0;
     if (corpse->where != OBJ_CONTAINED) {
@@ -1090,11 +1094,12 @@ remove_corpse(struct obj *corpse)
     case OBJ_FLOOR:
         /* in case MON_AT+enexto for invisible mon */
         x = corpse->ox,  y = corpse->oy;
-        /* not useupf(), which charges */
+        /* not useupf(), which charges;
+           delobj() won't destroy a Rider's corpse, delobj_core(, TRUE) will */
         if (corpse->quan > 1L) {
             corpse = splitobj(corpse, 1L);
         }
-        delobj(corpse);
+        delobj_core(corpse, TRUE);
         newsym(x, y);
         break;
     case OBJ_MINVENT:
@@ -1785,7 +1790,7 @@ poly_obj(struct obj *obj, int id)
     otmp->blessed = obj->blessed;
 
     if (erosion_matters(otmp)) {
-        if (is_flammable(otmp) || is_rustprone(otmp)) {
+        if (is_flammable(otmp) || is_rustprone(otmp) || is_crackable(otmp)) {
             otmp->oeroded = obj->oeroded;
         }
         if (is_corrodeable(otmp) || is_rottable(otmp)) {
@@ -2226,9 +2231,19 @@ bhito(struct obj *obj, struct obj *otmp)
         case WAN_PROBING:
             res = !obj->dknown;
             /* target object has now been "seen (up close)" */
-            obj->dknown = 1;
+            observe_object(obj);
             if (Is_container(obj) || obj->otyp == STATUE) {
                 obj->cknown = obj->lknown = 1;
+                if (Is_box(obj) && !obj->tknown) {
+                    /* obj->tknown applies to boxes and chests, not bags or
+                       statues; plural handling here and the "empty" case
+                       below are superfluous because containers don't stack */
+                    if (obj->otrapped) {
+                        pline("%s trapped!", Tobjnam(obj, "are"));
+                    }
+                    obj->tknown = 1;
+                }
+
                 if (!obj->cobj) {
                     pline("%s empty.", Tobjnam(obj, "are"));
                 } else if (SchroedingersBox(obj)) {
@@ -2246,7 +2261,7 @@ bhito(struct obj *obj, struct obj *otmp)
 
                     /* view contents (not recursively) */
                     for (o = obj->cobj; o; o = o->nobj) {
-                        o->dknown = 1; /* "seen", even if blind */
+                        observe_object(o); /* "seen", even if blind */
                     }
                     (void) display_cinventory(obj);
                 }
@@ -2844,7 +2859,7 @@ zapyourself(struct obj *obj, boolean ordinary)
 
         struct obj *otmp;
         for (otmp = invent; otmp; otmp = otmp->nobj) {
-            otmp->dknown = 1;
+            observe_object(otmp); /* treat as "seen" */
             if (Is_container(otmp) || otmp->otyp == STATUE) {
                 otmp->lknown = 1;
                 if (!SchroedingersBox(otmp)) {
@@ -3288,7 +3303,7 @@ zap_updown(struct obj *obj) /**< wand or spell */
             /* similar to zap_dig() */
             pline("A rock is dislodged from the %s and falls on your %s.",
                   ceiling(x, y), body_part(HEAD));
-            int dmg = rnd((uarmh && is_metallic(uarmh)) ? 2 : 6);
+            int dmg = rnd((uarmh && hard_helmet(uarmh)) ? 2 : 6);
             losehp(Maybe_Half_Phys(dmg), "falling rock", KILLED_BY_AN);
             if ((otmp = mksobj_at(ROCK, x, y, FALSE, FALSE)) != 0) {
                 (void)xname(otmp); /* set dknown, maybe bknown */
@@ -5331,7 +5346,9 @@ fracture_rock(struct obj *obj) /* no texts here! */
             /* shop message says "you owe <shk> <$> for it!" so we need
                to precede that with a message explaining what "it" is */
             You("fracture %s %s.", s_suffix(shkname(shkp)), xname(obj));
-            breakobj(obj, x, y, TRUE, FALSE); /* charges for shop goods */
+            /* breakobj won't destroy fracturing statue or boulder but
+               will charge for shop goods */
+            (void) breakobj(obj, x, y, TRUE, FALSE);
         }
     }
     /* A little Sokoban guilt... */
@@ -5468,7 +5485,8 @@ destroy_one_item(struct obj *obj, int osym, int dmgtyp)
         quan = obj->quan;
         switch (osym) {
         case RING_CLASS:
-            if (obj->otyp == RIN_SHOCK_RESISTANCE) {
+            if (((obj->owornmask & W_RING) && uarmg && !is_metallic(uarmg)) ||
+                obj->otyp == RIN_SHOCK_RESISTANCE) {
                 skip++;
                 break;
             }

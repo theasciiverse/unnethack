@@ -185,8 +185,10 @@ Boots_on(void)
 
     case WATER_WALKING_BOOTS:
         if (u.uinwater || is_lava(u.ux, u.uy) || is_swamp(u.ux, u.uy)) {
+            int otyp = uarmf->otyp; /* lava may destroy and clear uarmf */
+
             spoteffects(TRUE);
-            makeknown_msg(uarmf->otyp, FALSE);
+            makeknown_msg(otyp, FALSE);
         }
         break;
 
@@ -475,6 +477,7 @@ Helmet_on(void)
             change_luck(lucky_fedora());
         }
         break;
+
     case HELMET:
     case DENTED_POT:
     case ELVEN_LEATHER_HELM:
@@ -482,6 +485,10 @@ Helmet_on(void)
     case ORCISH_HELM:
     case HELM_OF_TELEPATHY:
     case TINFOIL_HAT:
+        break;
+
+    case HELM_OF_CAUTION:
+        see_monsters();
         break;
 
     case HELM_OF_BRILLIANCE:
@@ -580,6 +587,7 @@ Helmet_off(void)
         break;
 
     case HELM_OF_TELEPATHY:
+    case HELM_OF_CAUTION:
         /* need to update ability before calling see_monsters() */
         setworn((struct obj *)0, W_ARMH);
         see_monsters();
@@ -605,6 +613,16 @@ Helmet_off(void)
     setworn((struct obj *)0, W_ARMH);
     cancelled_don = FALSE;
     return 0;
+}
+
+/* hard helms provide better protection against against falling rocks */
+boolean
+hard_helmet(struct obj *obj)
+{
+    if (!obj || !is_helmet(obj)) {
+        return FALSE;
+    }
+    return (is_metallic(obj) || is_crackable(obj)) ? TRUE : FALSE;
 }
 
 static int
@@ -1128,7 +1146,7 @@ learnring(struct obj *ring, boolean observed)
            mark this ring as having been seen (no need for makeknown);
            otherwise if we have seen this ring, discover its type */
         if (objects[ringtype].oc_name_known) {
-            ring->dknown = 1;
+            observe_object(ring);
         } else if (ring->dknown) {
             makeknown(ringtype);
         }
@@ -2254,7 +2272,7 @@ accessory_or_armor_on(struct obj *obj)
             u.ublessed = 0; /* lose your god's protection */
             makeknown(obj->otyp);
             flags.botl = 1; /* for AC after zeroing u.ublessed */
-            return 1;
+            return ECMD_TIME;
         }
     } else {
         /* accessory */

@@ -1103,7 +1103,7 @@ peffects(struct obj *otmp)
                    resulted in incrementing 'nothing' */
                 nothing = 0; /* not nothing after all */
             } else if (has_ceiling(&u.uz)) {
-                int dmg = rnd(!uarmh ? 10 : !is_metallic(uarmh) ? 6 : 3);
+                int dmg = rnd(!uarmh ? 10 : !hard_helmet(uarmh) ? 6 : 3);
 
                 You("hit your %s on the %s.", body_part(HEAD), ceiling(u.ux, u.uy));
                 losehp(Maybe_Half_Phys(dmg), "colliding with the ceiling", KILLED_BY);
@@ -2896,8 +2896,8 @@ dip(struct obj *potion, struct obj *obj)
         } else if (obj->oclass != WEAPON_CLASS && !is_weptool(obj)) {
             /* the following cases apply only to weapons */
             goto more_dips;
-            /* Oil removes rust and corrosion, but doesn't unburn.
-             * Arrows, etc are classed as metallic due to arrowhead
+            /* Oil removes rust and corrosion, but doesn't unburn or repair
+             * cracks.  Arrows, etc are classed as metallic due to arrowhead
              * material, but dipping in oil shouldn't repair them.
              */
         } else if ((!is_rustprone(obj) && !is_corrodeable(obj)) ||
@@ -3037,10 +3037,10 @@ more_dips:
             singlepotion->cursed = obj_cursed; /* odiluted left as-is */
         }
         singlepotion->bknown = FALSE;
-        if (Blind) {
-            singlepotion->dknown = FALSE;
-        } else {
-            singlepotion->dknown = !Hallucination;
+        singlepotion->dknown = FALSE; /* provisionally */
+        if (!Blind) {
+            if (!Hallucination)
+                observe_object(singlepotion);
             *newbuf = '\0';
             if (mixture == POT_WATER && singlepotion->dknown) {
                 Sprintf(newbuf, "clears");
@@ -3060,7 +3060,7 @@ more_dips:
                 struct obj fakeobj;
 
                 fakeobj = zeroobj;
-                fakeobj.dknown = 1;
+                fakeobj.dknown = 1; /* no need to observe_object */
                 fakeobj.otyp = old_otyp;
                 fakeobj.oclass = POTION_CLASS;
                 docall(&fakeobj);

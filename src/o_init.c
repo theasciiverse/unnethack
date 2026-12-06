@@ -45,7 +45,7 @@ shuffle_tiles(void)
 static void
 setgemprobs(d_level *dlev)
 {
-    int j, first, lev;
+    int j, first, lev, sum = 0;
 
     if (dlev) {
         lev = (ledger_no(dlev) > maxledgerno()) ? maxledgerno() : ledger_no(dlev);
@@ -67,6 +67,12 @@ setgemprobs(d_level *dlev)
     for (j = first; j <= LAST_GEM; j++) {
         objects[j].oc_prob = (171+j-first)/(LAST_GEM+1-first);
     }
+
+    /* recompute GEM_CLASS total oc_prob - including rocks/stones */
+    for (j = bases[GEM_CLASS]; j < bases[GEM_CLASS + 1]; j++) {
+        sum += objects[j].oc_prob;
+    }
+    oclass_prob_totals[GEM_CLASS] = sum;
 }
 
 /* shuffle descriptions on objects o_low to o_high */
@@ -115,7 +121,8 @@ shuffle(int o_low, int o_high, boolean domaterial)
 void
 init_objects(void)
 {
-    int i, first, last, sum;
+    int i, first, last, prevoclass;
+    boolean class_seen[MAXOCLASSES];
     char oclass;
 #ifdef TEXTCOLOR
 # define COPY_OBJ_DESCR(o_dst, o_src) \
@@ -128,21 +135,30 @@ init_objects(void)
     /* bug fix to prevent "initialization error" abort on Intel Xenix.
      * reported by mikew@semike
      */
-    for (i = 0; i < MAXOCLASSES; i++) {
+    for (i = 0; i < MAXOCLASSES + 2; i++) {
         bases[i] = 0;
+    }
+    for (i = 0; i < MAXOCLASSES; i++) {
+        class_seen[i] = FALSE;
     }
     /* initialize object descriptions */
     for (i = 0; i < NUM_OBJECTS; i++) {
         objects[i].oc_name_idx = objects[i].oc_descr_idx = i;
     }
-    /* init base; if probs given check that they add up to 1000,
-       otherwise compute probs */
+    /* init base; class probabilities don't have to add up to 1000 */
     first = 0;
+    prevoclass = -1;
     while (first < NUM_OBJECTS) {
         oclass = objects[first].oc_class;
+        /* objects[] must be in ascending class order so that
+           bases[oclass + 1] is the end of the current class */
+        if ((int) oclass < prevoclass) {
+            panic("objects[%d] class #%d not in order!", first, (int) oclass);
+        }
         last = first+1;
         while (last < NUM_OBJECTS && objects[last].oc_class == oclass) last++;
         bases[(int)oclass] = first;
+        class_seen[(int)oclass] = TRUE;
 
         if (oclass == GEM_CLASS) {
             setgemprobs((d_level *)0);
@@ -166,27 +182,54 @@ init_objects(void)
                 break;
             }
         }
-check:
-        sum = 0;
-        for (i = first; i < last; i++) {
-            sum += objects[i].oc_prob;
-        }
-        if (sum == 0) {
-            for (i = first; i < last; i++) {
-                objects[i].oc_prob = (1000+i-first)/(last-first);
-            }
-            goto check;
-        }
-        if (sum != 1000) {
-            error("init-prob error for class %d (%d%%)", oclass, sum);
-        }
         first = last;
+        prevoclass = (int) oclass;
     }
+    /* extra entries allow deriving the range of a class via
+       bases[oclass] through bases[oclass + 1] - 1 */
+    bases[MAXOCLASSES] = bases[MAXOCLASSES + 1] = NUM_OBJECTS;
+    /* fill gaps for classes without objects so that every class has
+       a valid, possibly empty, range */
+    for (i = MAXOCLASSES - 1; i >= 0; --i) {
+        if (!class_seen[i]) {
+            bases[i] = bases[i + 1];
+        }
+    }
+    /* compute oclass_prob_totals */
+    init_oclass_probs();
+
     /* shuffle descriptions */
     shuffle_all();
 #ifdef USE_TILES
     shuffle_tiles();
 #endif
+}
+
+/* Compute the total probability of each object class.
+ * Assumes bases[] and objects[] have already been initialized. */
+void
+init_oclass_probs(void)
+{
+    int i, oclass;
+    short sum;
+
+    for (oclass = 0; oclass < MAXOCLASSES; ++oclass) {
+        sum = 0;
+        for (i = bases[oclass]; i < bases[oclass + 1]; ++i) {
+            sum += objects[i].oc_prob;
+        }
+        if (sum <= 0 && oclass != ILLOBJ_CLASS
+            && bases[oclass] != bases[oclass + 1]) {
+            impossible("zero or negative probability total for oclass %d",
+                       oclass);
+            /* gracefully fail by setting all members of this class to 1 */
+            for (i = bases[oclass]; i < bases[oclass + 1]; ++i) {
+                objects[i].oc_prob = 1;
+                sum++;
+            }
+        }
+        oclass_prob_totals[oclass] = sum;
+    }
 }
 
 static void
@@ -394,10 +437,31 @@ restnames(NHFILE* nhfp)
 #endif
 }
 
+/* make the object dknown and mark it as encountered */
 void
-discover_object(int oindx, boolean mark_as_known, boolean credit_hero)
+observe_object(struct obj *obj)
 {
-    if (!objects[oindx].oc_name_known) {
+    int oindx = obj->otyp;
+
+    /* skip for generic objects and for STRANGE_OBJECT */
+    if (oindx >= FIRST_OBJECT && !Hallucination) {
+        obj->dknown = 1;
+        discover_object(oindx, FALSE, TRUE, FALSE);
+    }
+}
+
+void
+discover_object(int oindx, boolean mark_as_known, boolean mark_as_encountered,
+                boolean credit_hero)
+{
+    if (oindx < FIRST_OBJECT) { /* don't discover generic objects */
+        return;
+    }
+
+    if ((!objects[oindx].oc_name_known && mark_as_known)
+        || (!objects[oindx].oc_encountered && mark_as_encountered)
+        || (Role_if(PM_SAMURAI)
+            && Japanese_item_name(oindx, (const char *) 0))) {
         int dindx, acls = objects[oindx].oc_class;
 
         /* Loop thru disco[] 'til we find the target (which may have been
@@ -411,20 +475,29 @@ discover_object(int oindx, boolean mark_as_known, boolean credit_hero)
         }
         disco[dindx] = oindx;
 
-        if (mark_as_known) {
+        if (mark_as_encountered) {
+            objects[oindx].oc_encountered = 1;
+        }
+
+        /* if already known, we forced an item with a Japanese name into
+           disco[] but don't want to exercise wisdom or update perminv */
+        if (!objects[oindx].oc_name_known && mark_as_known) {
             objects[oindx].oc_name_known = 1;
             if (credit_hero) {
                 exercise(A_WIS, TRUE);
             }
 
             if (Is_dragon_scales(oindx)) {
-                discover_object(Dragon_scales_to_mail(oindx), mark_as_known, FALSE);
+                discover_object(Dragon_scales_to_mail(oindx), mark_as_known,
+                                mark_as_encountered, FALSE);
             } else if (Is_dragon_mail(oindx)) {
-                discover_object(Dragon_mail_to_scales(oindx), mark_as_known, FALSE);
+                discover_object(Dragon_mail_to_scales(oindx), mark_as_known,
+                                mark_as_encountered, FALSE);
             }
-        }
-        if (moves > 1L) {
-            update_inventory();
+
+            if (moves > 1L) {
+                update_inventory();
+            }
         }
     }
 }
@@ -433,7 +506,7 @@ discover_object(int oindx, boolean mark_as_known, boolean credit_hero)
 void
 undiscover_object(int oindx)
 {
-    if (!objects[oindx].oc_name_known) {
+    if (!objects[oindx].oc_name_known && !objects[oindx].oc_encountered) {
         int dindx, acls = objects[oindx].oc_class;
         boolean found = FALSE;
 
@@ -491,9 +564,19 @@ makeknown_msg(int otyp, boolean past_tense)
 static boolean
 interesting_to_discover(int i)
 {
-    /* Pre-discovered objects are now printed with a '*' */
+    /* most players who don't speak Japanese manage to figure out what
+       gunyoki, osaku, and so forth mean, but treat them as pre-discovered
+       to be disclosed by '\' */
+    if (Role_if(PM_SAMURAI) && Japanese_item_name(i, (const char *) 0)) {
+        return TRUE;
+    }
+
+    /* Objects that were discovered without encountering them are now
+       printed with a '*' */
     return((boolean)(objects[i].oc_uname != (char *)0 ||
-                     (objects[i].oc_name_known && OBJ_DESCR(objects[i]) != (char *)0)));
+                     ((objects[i].oc_name_known ||
+                       objects[i].oc_encountered) &&
+                      OBJ_DESCR(objects[i]) != (char *)0)));
 }
 
 /* items that should stand out once they're known */
@@ -549,8 +632,9 @@ dodiscovered(void) /* free after Robert Viduya */
                     putstr(tmpwin, iflags.menu_headings, let_to_name(oclass, FALSE));
                     prev_class = oclass;
                 }
-                Sprintf(buf, "%s %s", (objects[dis].oc_pre_discovered ? "*" : " "),
-                        obj_typename(dis));
+                Snprintf(buf, sizeof buf, "%s %s",
+                         (objects[dis].oc_encountered ? " " : "*"),
+                         obj_typename(dis));
                 putstr(tmpwin, 0, buf);
             }
         }
@@ -764,9 +848,9 @@ doclassdisco(void)
         putstr(tmpwin, iflags.menu_headings, buf);
         for (i = bases[(int) oclass]; i < NUM_OBJECTS && objects[i].oc_class == oclass; ++i) {
             if ((dis = disco[i]) != 0 && interesting_to_discover(dis)) {
-                Sprintf(buf, "%s %s",
-                        objects[dis].oc_pre_discovered ? "*" : " ",
-                        obj_typename(dis));
+                Snprintf(buf, sizeof buf, "%s %s",
+                         objects[dis].oc_encountered ? " " : "*",
+                         obj_typename(dis));
                 putstr(tmpwin, 0, buf);
                 ++ct;
             }

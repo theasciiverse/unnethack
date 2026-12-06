@@ -17,8 +17,8 @@ struct objclass {
     /* otherwise, obj->dknown and obj->bknown */
     /* tell all, and obj->known should always */
     /* be set for proper merging behavior */
-    Bitfield(oc_pre_discovered, 1);  /* Already known at start of game; */
-    /* won't be listed as a discovery. */
+    Bitfield(oc_encountered, 1); /* hero has observed such an item at least */
+    /* once (perhaps without naming it) */
     Bitfield(oc_magic, 1);   /* inherently magical object */
     Bitfield(oc_charged, 1); /* may have +n or (n) charges */
     Bitfield(oc_unique, 1);  /* special one-of-a-kind object */
@@ -72,12 +72,18 @@ struct objclass {
 /* primary damage: fire/rust/--- */
 /* is_flammable(otmp), is_rottable(otmp) in mkobj.c */
 #define is_rustprone(otmp)  (objects[otmp->otyp].oc_material == IRON)
+#define is_crackable(otmp) \
+    (objects[(otmp)->otyp].oc_material == GLASS         \
+     && (otmp)->oclass == ARMOR_CLASS) /* erosion_matters() */
 
 /* secondary damage: rot/acid/acid */
 #define is_corrodeable(otmp)    (objects[otmp->otyp].oc_material == COPPER || objects[otmp->otyp].oc_material == IRON)
 
-#define is_damageable(otmp) (is_rustprone(otmp) || is_flammable(otmp) || \
-                             is_rottable(otmp) || is_corrodeable(otmp))
+/* subject to any damage */
+#define is_damageable(otmp) \
+    (is_rustprone(otmp) || is_flammable(otmp)           \
+     || is_rottable(otmp) || is_corrodeable(otmp)       \
+     || is_crackable(otmp))
 
     schar oc_subtyp;
 #define oc_skill    oc_subtyp   /* Skills of weapons, spellbooks, tools, gems */

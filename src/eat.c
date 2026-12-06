@@ -1473,7 +1473,8 @@ consume_tin(const char *mesg)
         mnum = tin.tin->corpsenm;
         if (mnum == NON_PM) {
             pline("It turns out to be empty.");
-            tin.tin->dknown = tin.tin->known = TRUE;
+            observe_object(tin.tin);
+            tin.tin->known = 1;
             tin.tin = costly_tin(COST_OPEN);
             goto use_up_tin;
         }
@@ -1500,7 +1501,8 @@ consume_tin(const char *mesg)
         pline("It smells like %s.", what);
         if (yn("Eat it?") == 'n') {
             if (!Hallucination) {
-                tin.tin->dknown = tin.tin->known = TRUE;
+                observe_object(tin.tin);
+                tin.tin->known = 1;
             }
             if (flags.verbose) {
                 You("discard the open tin.");
@@ -1539,7 +1541,8 @@ consume_tin(const char *mesg)
             violated(CONDUCT_FOODLESS);
         }
 
-        tin.tin->dknown = tin.tin->known = TRUE;
+        observe_object(tin.tin);
+        tin.tin->known = 1;
         cprefx(mnum);
         cpostfx(mnum);
 
@@ -1565,7 +1568,8 @@ consume_tin(const char *mesg)
                   Blind ? "" : " ", Blind ? "" : hcolor(NH_GREEN));
         } else {
             pline("It contains spinach.");
-            tin.tin->dknown = tin.tin->known = 1;
+            observe_object(tin.tin);
+            tin.tin->known = 1;
         }
 
         if (yn("Eat it?") == 'n') {
@@ -2154,7 +2158,8 @@ eataccessory(struct obj *otmp)
             return; /* died from sink fall */
         }
     }
-    otmp->known = otmp->dknown = 1; /* by taste */
+    observe_object(otmp);
+    otmp->known = 1; /* by taste */
     if (!rn2(otmp->oclass == RING_CLASS ? 3 : 5)) {
         switch (otmp->otyp) {
         default:
@@ -3636,6 +3641,32 @@ maybe_finished_meal(boolean stopping)
         return TRUE;
     }
     return FALSE;
+}
+
+/* called by revive(); sort of the opposite of maybe_finished_meal() */
+void
+cant_finish_meal(struct obj *corpse)
+{
+    /*
+     * When a corpse gets resurrected, the makemon() for that might
+     * call stop_occupation().  If that happens, prevent it from using
+     * up the corpse via maybe_finished_meal() when there's not enough
+     * left for another bite.  revive() needs continued access to the
+     * corpse and will delete it when done.
+     */
+    if (occupation == eatfood && victual.piece == corpse) {
+        /* normally performed by done_eating() */
+        victual.piece = (struct obj *) 0;
+        victual.o_id = 0;
+        victual.fullwarn = victual.eating = victual.doreset = FALSE;
+
+        if (!corpse->oeaten) {
+            corpse->oeaten = 1; /* [see consume_oeaten()] */
+        }
+        occupation = donull; /* any non-Null other than eatfood() */
+        stop_occupation();
+        newuhs(FALSE);
+    }
 }
 
 /* Tin of <something> to the rescue?  Decide whether current occupation
