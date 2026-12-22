@@ -107,6 +107,19 @@ script.
   only the run-length compression of the level map (`RLECOMP`) stays
   on. An upstream bug, to report.
 
+## Not built
+
+- Windows (tried 2026-12-22, not built): UnNetHack's Windows console
+  port builds with its own makefile, `sys/winnt/Makefile.gcc` (NetHack
+  3.4.3's), from cmd as `sys/winnt/Install.nt` says (`nhsetup.bat`,
+  then `mingw32-make -f Makefile.gcc install` with `SHELL=cmd.exe`).
+  Four CI rounds on `windows-2025` (MSYS2 UCRT64 gcc) and
+  `windows-11-arm` (CLANGARM64 clang): `makedefs` needed `getpid()`'s
+  `<process.h>`, and then the makefile's file lists name headers
+  UnNetHack no longer has (`eshk.h`, then `vault.h`, which became part
+  of other files). Bringing the makefile up to date with the source is
+  a port of its own.
+
 ## Verification
 
 - Run under AddressSanitizer and UndefinedBehaviorSanitizer (glibc
