@@ -219,22 +219,32 @@ const char *name, *mode;
 	if ((fp = fopen(buf, mode)))
 		return fp;
 	else {
-		int ccnt = 0;
+		/* Changed for the Asciiverse, 2026-12-23: the count is per
+		 * PATH entry and every copy stays inside buf. It ran on across
+		 * entries, so with a long PATH (BUFSIZ - ccnt) - 2 went
+		 * negative and strncpy() wrote far past buf: the game crashed
+		 * at start on Windows when it had no options file yet. */
 		pp = getenv("PATH");
 		while (pp && *pp) {
+			int ccnt = 0;
 			bp = buf;
+			lastch = 0;
 			while (*pp && *pp != PATHSEP) {
-				lastch = *bp++ = *pp++;
-				ccnt++;
+				if (ccnt < BUFSIZ - 2) {
+					lastch = *bp++ = *pp;
+					ccnt++;
+				}
+				pp++;
 			}
 			if (lastch != '\\' && lastch != '/') {
 				*bp++ = '\\';
 				ccnt++;
 			}
-			(void) strncpy(bp, name, (BUFSIZ - ccnt) - 2);
-			bp[BUFSIZ - ccnt - 1] = '\0';
-			if ((fp = fopen(buf, mode)))
-				return fp;
+			if (strlen(name) < (size_t) (BUFSIZ - ccnt)) {
+				Strcpy(bp, name);
+				if ((fp = fopen(buf, mode)))
+					return fp;
+			}
 			if (*pp)
 				pp++;
 		}

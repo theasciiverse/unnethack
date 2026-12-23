@@ -178,6 +178,16 @@ Source changes for it (marked "Changed for the Asciiverse"):
   console (av or another program redirected it), the console's own
   `CONIN$` and `CONOUT$` are opened instead, as the port's disabled code
   beside it would.
+- `sys/share/pcsys.c`: `fopenp()`, which looks for the options file
+  along `PATH` when the state folder has none (UnNetHack uses it on
+  Windows, where NetHack 3.4 and SLASH'EM open the file directly), kept
+  its length count across `PATH` entries and copied each entry without
+  a bound: with a long `PATH`, as many Windows machines have, `strncpy()`
+  wrote far past its buffer and the game crashed at its first start
+  (0xC0000005). The count is now per entry and every copy stays inside
+  the buffer. Found from a backtrace of a debug build run under gdb in a
+  console on a GitHub Windows runner, after av.3's archives crashed in
+  the catalog's smoke test (from v6.0.17+20261202-av.4).
 - `sys/winnt/win32api.h`: today's Windows headers name a parameter
   `Protection` (`memoryapi.h`), which `youprop.h`'s macro of that name
   turned into an expression; the macro is set aside while they are read.
