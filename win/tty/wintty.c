@@ -3641,7 +3641,17 @@ tty_nh_poskey(coordxy *x, coordxy *y, int *mod)
     if (WIN_MESSAGE != WIN_ERR && wins[WIN_MESSAGE]) {
         wins[WIN_MESSAGE]->flags &= ~WIN_STOP;
     }
-    i = ntposkey(x, y, mod);
+    {
+        /* Changed for the Asciiverse, 2026-12-23: ntposkey() writes ints,
+         * and x and y are coordxy (short): it wrote past them */
+        int ix = x ? *x : 0, iy = y ? *y : 0;
+
+        i = ntposkey(x ? &ix : (int *) 0, y ? &iy : (int *) 0, mod);
+        if (x)
+            *x = (coordxy) ix;
+        if (y)
+            *y = (coordxy) iy;
+    }
     if (!i && mod && *mod == 0) {
         i = '\033'; /* map NUL to ESC since nethack doesn't expect NUL */
     }

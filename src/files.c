@@ -113,6 +113,11 @@ struct level_ftrack {
 #include <share.h>
 # endif
 #endif /*HOLD_LOCKFILE_OPEN*/
+/* Changed for the Asciiverse, 2026-12-23: the lock file's sopen() needs
+ * SH_DENYRW without HOLD_LOCKFILE_OPEN too (ntconf.h) */
+#if defined(WIN32) && !defined(HOLD_LOCKFILE_OPEN)
+#include <share.h>
+#endif
 
 #ifdef WIZARD
 #define WIZKIT_MAX 128
@@ -2094,6 +2099,14 @@ fopen_config_file(const char *filename, int src)
         }
     }
 
+#if defined(WIN32) && defined(ASCIIVERSE)
+    /* Changed for the Asciiverse, 2026-12-23: unnethackrc in the state
+     * folder, as on Linux and macOS; defaults.unh still works. */
+    if ((fp = fopenp(fqname("unnethackrc", CONFIGPREFIX, 0), "r")) != (FILE *)0) {
+        configfile = "unnethackrc";
+        return fp;
+    }
+#endif
 #if defined(MICRO) || defined(MAC) || defined(__BEOS__) || defined(WIN32)
     if ((fp = fopenp(fqname(configfile, CONFIGPREFIX, 0), "r")) != (FILE *)0) {
         return fp;

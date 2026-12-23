@@ -109,16 +109,70 @@ script.
 
 ## Not built
 
-- Windows (tried 2026-12-22, not built): UnNetHack's Windows console
-  port builds with its own makefile, `sys/winnt/Makefile.gcc` (NetHack
-  3.4.3's), from cmd as `sys/winnt/Install.nt` says (`nhsetup.bat`,
-  then `mingw32-make -f Makefile.gcc install` with `SHELL=cmd.exe`).
-  Four CI rounds on `windows-2025` (MSYS2 UCRT64 gcc) and
-  `windows-11-arm` (CLANGARM64 clang): `makedefs` needed `getpid()`'s
-  `<process.h>`, and then the makefile's file lists name headers
-  UnNetHack no longer has (`eshk.h`, then `vault.h`, which became part
-  of other files). Bringing the makefile up to date with the source is
-  a port of its own.
+## Windows (from v6.0.17+20261202-av.2)
+
+Windows x86-64 and ARM64 run UnNetHack's own Windows console port
+(`sys/winnt`, the tty interface drawing through the console), built on
+Linux with cross compilers by `asciiverse/build-windows.sh`: MinGW-w64
+gcc for x86-64, llvm-mingw clang for ARM64, and Lua 5.4 from the pinned
+lua.org tarball built for each. Archives are `unnethack-<target>.zip`
+with `unnethack.exe` beside `nhdat`; the program imports only Windows'
+own DLLs. Not tested on Windows here (no Windows at hand); the catalog's
+smoke test runs it on both.
+
+The port's own makefile (`sys/winnt/Makefile.gcc`, run from cmd) was
+tried on Windows runners on 2026-12-22 and stopped on file lists that
+no longer match the source. The script does without it:
+
+- `nhdat` is made on Linux by `asciiverse/build.sh`, whose `lev_comp` and
+  `dgn_comp` write C structs as they lie in memory; the game reads them
+  back the same way. A `long` is 8 bytes on Linux and 4 on Windows, so
+  the script builds in a copy of the tree in which the `long` fields of
+  those files are `int`: `struct version_info` (`global.h`), an opcode's
+  value (`struct opvar` in `decl.h`) and the opcode count (`sp_lev.h`).
+  On Windows an `int` is a `long`'s size, so the game there is unchanged
+  by it (every value packed into an opcode fits in 32 bits). The sizes
+  and offsets of those structs were compared for the Linux tools and both
+  Windows targets (all equal), and a Linux game built from that copy was
+  played on its data in wizard mode (the Oracle and the castle load).
+  The quest texts are Lua, read as text.
+- configure's answers are read as on Linux (`-DAUTOCONF`), so the game
+  has the features `nhdat` was built with and seduction stays out
+  (`--disable-seduce`; the script stops if `SEDUCE` is defined for
+  Windows). Its answers about Linux itself (`LINUX`, headers, curses,
+  `/dev/urandom`, its `#undef WIN32`) are dropped, and so is
+  `MENU_COLOR_REGEX`: Windows has no POSIX regex, and menu colours match
+  with the game's own wildcards, as `sys/winnt/defaults.nh` writes them.
+- The game is compiled from that copy: the Linux build's list of game
+  files without its Unix, curses and tty ones and its POSIX regex, and
+  the Windows port's (`pcmain.c`, `pcsys.c`, `pcunix.c`, `nhlan.c`,
+  `winnt.c`, `nttty.c`, `ntsound.c`), `pmatchregex.c` and the tty
+  interface's.
+
+Source changes for it (marked "Changed for the Asciiverse"):
+
+- `sys/share/pcmain.c`: the data stays beside the program and what the
+  player makes (saves, bones, level and lock files, the record, the
+  options file) goes to the state folder, `%LOCALAPPDATA%\unnethack`,
+  through the port's file prefixes.
+- `src/files.c`: the options file is `unnethackrc` in the state folder,
+  as on Linux and macOS (`defaults.unh` there still works); `<share.h>`
+  for the lock file's `SH_DENYRW` without `HOLD_LOCKFILE_OPEN`.
+- `include/ntconf.h`: `HOLD_LOCKFILE_OPEN` and `SELF_RECOVER` left out,
+  as on Unix: their code in `files.c` still treats the level files as
+  `int` descriptors, which they no longer are (`NHFILE`), so it would
+  hold and recover the wrong thing (clang refuses it outright).
+  `<process.h>` for MinGW too (`getpid()`).
+- `win/tty/wintty.c`: `tty_nh_poskey()` passed its `coordxy` (short)
+  pointers to the console's `ntposkey()`, which writes `int`s, past
+  them; it now goes through `int`s.
+- `sys/winnt/win32api.h`: today's Windows headers name a parameter
+  `Protection` (`memoryapi.h`), which `youprop.h`'s macro of that name
+  turned into an expression; the macro is set aside while they are read.
+
+The macOS archives of this release are those of v6.0.17+20261202-av.1,
+unchanged: GitHub's Mac runners were oversubscribed and the release
+changes nothing on the Mac side (`macos-carry` in the workflow).
 
 ## Verification
 

@@ -19,9 +19,15 @@
 #define PC_LOCKING      /* Prevent overwrites of aborted or in-progress games */
 /* without first receiving confirmation. */
 
+/* Changed for the Asciiverse, 2026-12-23: left out, as on Unix. Their
+ * code in files.c still treats the level files as int descriptors, which
+ * they no longer are (NHFILE), so it would hold and recover the wrong
+ * thing; clang refuses it outright. */
+#ifndef ASCIIVERSE
 #define HOLD_LOCKFILE_OPEN  /* Keep an exclusive lock on the .0 file */
 
 #define SELF_RECOVER        /* Allow the game itself to recover from an aborted game */
+#endif
 
 //#define USER_SOUNDS
 /*
@@ -66,7 +72,8 @@ extern void interject_assistance(int, int, genericptr_t, genericptr_t);
 extern void interject(int);
 
 /* The following is needed for prototypes of certain functions */
-#if defined(_MSC_VER)
+/* Changed for the Asciiverse, 2026-12-23: MinGW too (getpid()) */
+#if defined(_MSC_VER) || defined(__MINGW32__)
 #include <process.h>    /* Provides prototypes of exit(), spawn()      */
 #endif
 

@@ -95,6 +95,7 @@ tests/wishing/test_wishing
 
 # Asciiverse build output
 /out/
+/out-win/
 /dist/
 /stage/
 /asciiverse/record/__pycache__/

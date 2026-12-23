@@ -17,8 +17,15 @@
 
 #define WIN32_LEAN_AND_MEAN
 
+/* Changed for the Asciiverse, 2026-12-23: today's Windows headers name a
+ * parameter Protection (memoryapi.h), which youprop.h's macro of that
+ * name turned into an expression; the game's macro is set aside while
+ * they are read. */
+#pragma push_macro("Protection")
+#undef Protection
 #include <windows.h>
 #include <commctrl.h>
+#pragma pop_macro("Protection")
 
 # if defined(_MSC_VER)
 # pragma pack()

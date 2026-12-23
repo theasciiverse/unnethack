@@ -16,6 +16,9 @@
 
 #ifdef WIN32
 #include "win32api.h"			/* for GetModuleFileName */
+#if defined(ASCIIVERSE)
+#include <direct.h>	/* _mkdir() */
+#endif
 #endif
 
 #ifdef __DJGPP__
@@ -149,6 +152,27 @@ char *argv[];
 		    append_slash(fqn_prefix[0]);
 		    for (prefcnt = 1; prefcnt < PREFIX_COUNT; prefcnt++)
 			fqn_prefix[prefcnt] = fqn_prefix[0];
+		}
+#endif
+#if defined(WIN32) && defined(ASCIIVERSE)
+		/* Changed for the Asciiverse, 2026-12-23: the data stays
+		 * beside the program, and what the player makes (saves,
+		 * bones, level and lock files, the record, the options file
+		 * unnethackrc) goes to the state folder %LOCALAPPDATA%\unnethack,
+		 * which outlives updates of the program folder. */
+		{
+		    static char statedir[PATHLEN];
+		    char *la = nh_getenv("LOCALAPPDATA");
+		    int prefcnt;
+
+		    if (la && *la && strlen(la) < PATHLEN - 12) {
+			Sprintf(statedir, "%s\\unnethack", la);
+			(void) _mkdir(statedir);
+			append_slash(statedir);
+			for (prefcnt = 0; prefcnt < PREFIX_COUNT; prefcnt++)
+			    if (prefcnt != HACKPREFIX && prefcnt != DATAPREFIX)
+				fqn_prefix[prefcnt] = statedir;
+		    }
 		}
 #endif
 #ifdef CHDIR

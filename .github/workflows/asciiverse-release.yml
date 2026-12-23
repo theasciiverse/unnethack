@@ -7,8 +7,11 @@
 # binaries carry the -musl triple that av looks for first and need nothing
 # on the player's machine. macOS links the system ncurses, which every Mac
 # has, and a static Lua 5.4 built in the job from lua.org's tarball
-# (sha256 pinned). No Windows build: the tty interface leans on a POSIX
-# terminal, and UnNetHack's own Windows port is its PDCurses one.
+# (sha256 pinned). Windows x86-64 and ARM64 are the Windows console port
+# with the tty interface, cross-compiled on Linux
+# (asciiverse/build-windows.sh: MinGW-w64 gcc for x86-64, llvm-mingw clang
+# for ARM64, Lua from the same tarball built for each), zipped as
+# unnethack-<target>.zip.
 #
 # Upstream's CI (unnethack.yml) is theirs and is left as it is.
 
@@ -61,6 +64,10 @@ jobs:
           path: dist/*
 
   macos:
+    # off while GitHub's Mac runners are oversubscribed: this release changes
+    # nothing on the Mac side, so macos-carry takes the previous release's
+    # macOS archives unchanged. Remove the if to build them again.
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,8 +104,77 @@ jobs:
           name: ${{ matrix.target }}
           path: dist/*
 
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-gnu, cc: x86_64-w64-mingw32-gcc }
+          - { target: aarch64-pc-windows-gnu, cc: aarch64-w64-mingw32-clang }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Tools and Lua
+        env:
+          LLVM_MINGW: llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64
+          LLVM_MINGW_SHA256: a6e2251b0e80035795726afe6b8f5be7c095826ff28434188ce18c4b82f0802b
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential flex bison libncurses-dev zip gcc-mingw-w64-x86-64 >/dev/null
+          if [ "${{ matrix.cc }}" = aarch64-w64-mingw32-clang ]; then
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/m.tar.xz" "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/m.tar.xz" | sha256sum -c
+            tar -xJf "$RUNNER_TEMP/m.tar.xz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          fi
+          curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 "https://www.lua.org/ftp/lua-$LUA_VERSION.tar.gz"
+          echo "$LUA_SHA256  lua-$LUA_VERSION.tar.gz" | sha256sum -c
+          # one copy built for this machine (the build's tools), one left
+          # as source for the target
+          mkdir -p "$RUNNER_TEMP/host" "$RUNNER_TEMP/target"
+          tar -xzf "lua-$LUA_VERSION.tar.gz" -C "$RUNNER_TEMP/host"
+          tar -xzf "lua-$LUA_VERSION.tar.gz" -C "$RUNNER_TEMP/target"
+          rm "lua-$LUA_VERSION.tar.gz"
+          make -C "$RUNNER_TEMP/host/lua-$LUA_VERSION" -j4 posix >/dev/null
+
+      - name: Build and package
+        run: |
+          L="$RUNNER_TEMP/host/lua-$LUA_VERSION/src"
+          LUA="$L/lua" LUA_INCLUDE="-I$L" LUA_LIB="$L/liblua.a -lm" \
+            LUA_SRC="$RUNNER_TEMP/target/lua-$LUA_VERSION/src" \
+            CC=${{ matrix.cc }} JOBS=4 sh asciiverse/build-windows.sh
+          file out-win/unnethack.exe
+          mkdir -p out && cp out-win/unnethack.exe out-win/nhdat out/
+          asciiverse/package.sh ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  macos-carry:
+    runs-on: ubuntu-24.04
+    env:
+      PREV: v6.0.17+20261202-av.1
+    steps:
+      - name: macOS archives from $PREV
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh release download "$PREV" -R "$GITHUB_REPOSITORY" -p '*-apple-darwin*' -D dist
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-carry
+          path: dist/*
+
   release:
-    needs: [linux, macos]
+    needs: [linux, macos-carry, windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
