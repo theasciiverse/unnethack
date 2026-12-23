@@ -147,7 +147,7 @@ jobs:
             LUA_SRC="$RUNNER_TEMP/target/lua-$LUA_VERSION/src" \
             CC=${{ matrix.cc }} JOBS=4 sh asciiverse/build-windows.sh
           file out-win/unnethack.exe
-          mkdir -p out && cp out-win/unnethack.exe out-win/nhdat out/
+          mkdir -p out && cp out-win/unnethack.exe out-win/*.dll out-win/nhdat out/
           asciiverse/package.sh ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4

@@ -270,6 +270,24 @@ nttty_open()
         /* Obtain handles for the standard Console I/O devices */
 	hConIn = GetStdHandle(STD_INPUT_HANDLE);
 	hConOut = GetStdHandle(STD_OUTPUT_HANDLE);
+#ifdef ASCIIVERSE
+	/* Changed for the Asciiverse, 2026-12-23: when standard input or
+	 * output is not the console (redirected by the program that
+	 * started the game), the console's own handles are used, which the
+	 * code below needs */
+	{
+	    DWORD m;
+	    if (!GetConsoleMode(hConIn, &m))
+		hConIn = CreateFile("CONIN$", GENERIC_READ | GENERIC_WRITE,
+			FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+	    if (!GetConsoleMode(hConOut, &m)) {
+		hConOut = CreateFile("CONOUT$", GENERIC_READ | GENERIC_WRITE,
+			FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+		if (hConOut != INVALID_HANDLE_VALUE)
+		    (void) GetConsoleScreenBufferInfo(hConOut, &origcsbi);
+	    }
+	}
+#endif
 #if 0
 	hConIn = CreateFile("CONIN$",
 			GENERIC_READ |GENERIC_WRITE,

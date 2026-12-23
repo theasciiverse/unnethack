@@ -83,5 +83,13 @@ for f in $SRCS; do
 done
 [ -z "${failed:-}" ] || { echo "did not compile:$failed" >&2; exit 1; }
 $CC -s -o "$OUT/unnethack.exe" "$OUT"/obj/*.o "$OUT/liblua.a" -lwinmm
+# the keyboard handlers the console port loads beside the program
+# (nhdefkey.dll, and the two the altkeyhandler option can pick); without
+# nhdefkey.dll it stops at start. gnu89: nhraykey.c has a parameter
+# without a type, which clang no longer takes otherwise
+for k in nhdefkey nh340key nhraykey; do
+  $CC -shared -s -O2 -std=gnu89 -w -I../include -I../sys/winnt -I../sys/share -I"$LUA_SRC" \
+    -DAUTOCONF -DWIN32CON -DTTY_GRAPHICS -DDLB -DASCIIVERSE "$B/sys/winnt/$k.c" -o "$OUT/$k.dll"
+done
 cp "$T/out/nhdat" "$OUT/"
-ls -l "$OUT/unnethack.exe" "$OUT/nhdat"
+ls -l "$OUT/unnethack.exe" "$OUT"/*.dll "$OUT/nhdat"

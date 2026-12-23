@@ -116,8 +116,9 @@ Windows x86-64 and ARM64 run UnNetHack's own Windows console port
 Linux with cross compilers by `asciiverse/build-windows.sh`: MinGW-w64
 gcc for x86-64, llvm-mingw clang for ARM64, and Lua 5.4 from the pinned
 lua.org tarball built for each. Archives are `unnethack-<target>.zip`
-with `unnethack.exe` beside `nhdat`; the program imports only Windows'
-own DLLs. Not tested on Windows here (no Windows at hand); the catalog's
+with `unnethack.exe` beside `nhdat` and the keyboard handlers
+(`nhdefkey.dll`, `nh340key.dll`, `nhraykey.dll`, from
+v6.0.17+20261202-av.3); they import only Windows' own DLLs. Not tested on Windows here (no Windows at hand); the catalog's
 smoke test runs it on both.
 
 The port's own makefile (`sys/winnt/Makefile.gcc`, run from cmd) was
@@ -148,6 +149,13 @@ no longer match the source. The script does without it:
   the Windows port's (`pcmain.c`, `pcsys.c`, `pcunix.c`, `nhlan.c`,
   `winnt.c`, `nttty.c`, `ntsound.c`), `pmatchregex.c` and the tty
   interface's.
+- The keyboard handlers are built as DLLs from `sys/winnt`, as the
+  port's makefile does (`-std=gnu89`: `nhraykey.c` has a parameter
+  without a type, which clang no longer takes otherwise), and listed in
+  `asciiverse/archive/unnethack.txt`; `asciiverse/package.sh` packs
+  `.dll` entries for Windows only. The console port loads `nhdefkey.dll`
+  at start and stops without it (exit 1), which av.2's archives did: the
+  catalog's smoke test caught it on both Windows targets.
 
 Source changes for it (marked "Changed for the Asciiverse"):
 
@@ -166,6 +174,10 @@ Source changes for it (marked "Changed for the Asciiverse"):
 - `win/tty/wintty.c`: `tty_nh_poskey()` passed its `coordxy` (short)
   pointers to the console's `ntposkey()`, which writes `int`s, past
   them; it now goes through `int`s.
+- `sys/winnt/nttty.c`: when standard input or output is not the
+  console (av or another program redirected it), the console's own
+  `CONIN$` and `CONOUT$` are opened instead, as the port's disabled code
+  beside it would.
 - `sys/winnt/win32api.h`: today's Windows headers name a parameter
   `Protection` (`memoryapi.h`), which `youprop.h`'s macro of that name
   turned into an expression; the macro is set aside while they are read.

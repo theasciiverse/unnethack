@@ -17,6 +17,8 @@ for list in asciiverse/archive/*.txt; do
   rm -rf "$stage" && mkdir -p "$stage"
   grep -v '^#' "$list" | while read -r src arrow name; do
     [ -n "$src" ] || continue
+    # DLLs: Windows only
+    case "$src" in *.dll) [ -n "$exe" ] || continue ;; esac
     case "$src" in out/*) [ -f "$src$exe" ] && src="$src$exe" ;; esac
     if [ "$arrow" = "->" ]; then cp "$src" "$stage/$name"; else cp "$src" "$stage/"; fi
   done

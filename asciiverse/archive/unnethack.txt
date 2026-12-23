@@ -5,4 +5,8 @@
 # live in unnethack under the player's XDG data folder.
 out/unnethack
 out/nhdat
+# Windows only: the keyboard handlers its console port loads
+out/nhdefkey.dll
+out/nh340key.dll
+out/nhraykey.dll
 dat/license
